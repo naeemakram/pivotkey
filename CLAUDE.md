@@ -31,6 +31,10 @@ with a countdown that reverts the change unless it is confirmed.
 - Settings also has **Keyboard shortcuts...**, **Start with Windows** (`HKCU\...\CurrentVersion\Run\DisplayRotator`
   = `"<exe>" --tray`) and **Keep running in the tray when closed** (`KeepInTray`, default on), plus Exit.
 - Tray icon (always shown while running): Toggle / Landscape / Portrait / Open / Exit; double-click opens the window.
+- Taskbar jump list (`JumpListTasks`, COM `ICustomDestinationList`, rebuilt at each start): **Minimize to tray** (`--hide`)
+  and **Exit** (`--exit`). The new process signals the running copy through the `Local\DisplayRotator.Hide` / `.Exit` events.
+  `--hide` with nothing running starts in the tray; `--exit` with nothing running does nothing. Exit is ignored while a
+  confirm countdown is open.
 - Global hotkeys via `RegisterHotKey` on the main window handle (ids 1-4), stored as `Keys` ints in
   `HotkeyToggle`, `HotkeyLandscape`, `HotkeyPortrait`, `HotkeyPortraitFlipped` (0 = none). Defaults:
   Ctrl+Alt+Down toggle, Up landscape, Right portrait 90, Left portrait 270. They must include Ctrl or Alt.
@@ -51,7 +55,9 @@ with a countdown that reverts the change unless it is confirmed.
   landed on another monitor.
 - **How to use guide** (`GuideForm`): Help > How to use... (F1; About no longer has a shortcut) and the tray menu.
   It's a non-modal RichTextBox built in code (headings and bullets), and it lists the current hotkeys. It opens once automatically
-  the first time the window is shown (`GuideShown` = 1). **Keep it in sync when features or settings change.**
+  the first time the window is shown (`GuideShown` = 1), and every time the window is first shown if its
+  **Always open on start** checkbox is ticked (`GuideOnStart`, default off; `--tray` starts don't show it until the window opens).
+  A second launch while the app sits in the tray also counts as a start (`MainForm.ShowFromLaunch`). **Keep it in sync when features or settings change.**
   Note that `DrawToBitmap` doesn't render RichTextBox content. To screenshot it, show it on screen and use `CopyFromScreen`.
 - Version: `AppInfo.Version` in `DisplayRotator.cs` is the single source. It feeds the assembly/file version
   and the About box. Bump it for each release. Author: Naeem Akram Malik. License: MIT (`LICENSE`).

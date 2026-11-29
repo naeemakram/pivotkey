@@ -4,6 +4,9 @@
 //
 // Usage:
 //   DisplayRotator.exe                      open the window
+//   DisplayRotator.exe --tray               start hidden in the tray
+//   DisplayRotator.exe --hide               send the running copy to the tray (taskbar jump list)
+//   DisplayRotator.exe --exit               quit the running copy (taskbar jump list)
 //   DisplayRotator.exe --toggle             toggle the HDMI/external screen, confirm, exit
 //   DisplayRotator.exe --toggle --flipped   same, but portrait = 270 degrees
 //   DisplayRotator.exe --toggle --display \\.\DISPLAY2 --timeout 10
@@ -33,7 +36,7 @@ namespace DisplayRotator
     static class AppInfo
     {
         // Bump this for every release. It feeds the assembly version and the About box.
-        public const string Version = "1.3.0";
+        public const string Version = "1.4.0";
         public const string Name = "Display Rotator";
         public const string Author = "Naeem Akram Malik";
         public const string Copyright = "Copyright (c) 2026 Naeem Akram Malik";
@@ -1074,12 +1077,25 @@ namespace DisplayRotator
             close.MinimumSize = new Size(90, 0);
             close.Click += delegate { Close(); };
 
-            FlowLayoutPanel bottom = new FlowLayoutPanel();
+            CheckBox onStart = new CheckBox();
+            onStart.Text = "&Always open on start";
+            onStart.AutoSize = true;
+            onStart.Anchor = AnchorStyles.Left;
+            onStart.Checked = Prefs.GetInt("GuideOnStart", 0) != 0;
+            onStart.CheckedChanged += delegate { Prefs.SetInt("GuideOnStart", onStart.Checked ? 1 : 0); };
+
+            close.Anchor = AnchorStyles.Right;
+
+            TableLayoutPanel bottom = new TableLayoutPanel();
             bottom.Dock = DockStyle.Bottom;
             bottom.AutoSize = true;
-            bottom.FlowDirection = FlowDirection.RightToLeft;
-            bottom.Padding = new Padding(8);
-            bottom.Controls.Add(close);
+            bottom.ColumnCount = 2;
+            bottom.RowCount = 1;
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            bottom.Padding = new Padding(12, 8, 8, 8);
+            bottom.Controls.Add(onStart, 0, 0);
+            bottom.Controls.Add(close, 1, 0);
 
             Controls.Add(page);
             Controls.Add(bottom);
@@ -1148,6 +1164,7 @@ namespace DisplayRotator
                    "hidden under the ^ arrow), so the shortcuts keep working.");
             Bullet("Right-click the tray icon to rotate, open this guide, open the window, or Exit.");
             Bullet("Double-click the tray icon to open the window.");
+            Bullet("Right-click the " + AppInfo.Name + " button on the taskbar and choose Minimize to tray or Exit.");
             Bullet("Want the close button to quit instead? Untick Settings > Keep running in the tray when closed.");
             EndList();
 
@@ -1173,10 +1190,14 @@ namespace DisplayRotator
             Heading("8. Command line (advanced)");
             Para("Useful for desktop shortcuts, scripts and Task Scheduler:");
             Code("DisplayRotator.exe --tray      start hidden in the tray");
+            Code("DisplayRotator.exe --hide      send the running copy to the tray");
+            Code("DisplayRotator.exe --exit      quit the running copy");
             Code("DisplayRotator.exe --toggle    toggle once, confirm, then exit");
             Code("  options: --flipped  --timeout N  --display \\\\.\\DISPLAY2");
             Add("", bodyFont, false, 1);
 
+            Para("Tick Always open on start below to see this guide every time the window opens. You can always " +
+                 "open it from Help > How to use (F1) or the tray icon.");
             Para("Version " + AppInfo.Version + "  -  " + AppInfo.Copyright + ". See Help > About for more.");
         }
 
@@ -1285,10 +1306,11 @@ namespace DisplayRotator
 
             SetupTray();
 
-            // First time the window is ever shown: open the guide.
+            // Open the guide the first time the window is ever shown, or every start if "Always open on start" is ticked.
             Shown += delegate
             {
-                if (Prefs.GetInt("GuideShown", 0) != 0) return;
+                bool first = Prefs.GetInt("GuideShown", 0) == 0;
+                if (!first && Prefs.GetInt("GuideOnStart", 0) == 0) return;
                 Prefs.SetInt("GuideShown", 1);
                 BeginInvoke(new MethodInvoker(ShowGuide));
             };
@@ -1329,6 +1351,13 @@ namespace DisplayRotator
             guide.Activate();
         }
 
+        // A second launch of the exe while this copy runs in the tray counts as a start for "Always open on start".
+        public void ShowFromLaunch()
+        {
+            ShowFromTray();
+            if (Prefs.GetInt("GuideOnStart", 0) != 0) ShowGuide();
+        }
+
         public void ShowFromTray()
         {
             Show();
@@ -1336,10 +1365,28 @@ namespace DisplayRotator
             Activate();
         }
 
-        void ExitApp()
+        public void ExitApp()
         {
+            if (busy) return;   // A keep/revert countdown is open: never quit before it has reverted or been kept.
             exiting = true;
             Close();
+        }
+
+        // Taskbar jump list "Minimize to tray": hide the window (and the guide) but keep running.
+        public void HideToTray()
+        {
+            if (guide != null && !guide.IsDisposed) guide.Close();
+            Hide();
+            ShowTrayHint();
+        }
+
+        void ShowTrayHint()
+        {
+            if (trayHintShown) return;
+            trayHintShown = true;
+            tray.ShowBalloonTip(5000, AppInfo.Name,
+                "Still running in the tray, so the keyboard shortcuts keep working. " +
+                "Right-click the tray icon to exit.", ToolTipIcon.Info);
         }
 
         // Started with --tray: create the window handle (needed for hotkeys) but stay hidden.
@@ -1414,13 +1461,7 @@ namespace DisplayRotator
             {
                 e.Cancel = true;
                 Hide();
-                if (!trayHintShown)
-                {
-                    trayHintShown = true;
-                    tray.ShowBalloonTip(5000, AppInfo.Name,
-                        "Still running in the tray, so the keyboard shortcuts keep working. " +
-                        "Right-click the tray icon to exit.", ToolTipIcon.Info);
-                }
+                ShowTrayHint();
                 return;
             }
             base.OnFormClosing(e);
@@ -1651,39 +1692,183 @@ namespace DisplayRotator
         }
     }
 
+    // Tasks in the taskbar button's right-click menu (jump list). Each one runs the exe with an argument,
+    // which the second instance passes on to the running copy (see Program.RunSingleInstance).
+    static class JumpListTasks
+    {
+        [ComImport, Guid("92CA9DCD-5622-4BBA-A805-5E9F541BD8C9"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IObjectArray
+        {
+            void GetCount(out uint count);
+            void GetAt(uint index, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object obj);
+        }
+
+        [ComImport, Guid("5632B1A4-E38A-400A-928A-D4CD63230295"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IObjectCollection
+        {
+            void GetCount(out uint count);
+            void GetAt(uint index, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object obj);
+            void AddObject([MarshalAs(UnmanagedType.Interface)] object obj);
+            void AddFromArray(IObjectArray source);
+            void RemoveObjectAt(uint index);
+            void Clear();
+        }
+
+        [ComImport, Guid("6332DEBF-87B5-4670-90C0-5E57B408A49E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface ICustomDestinationList
+        {
+            void SetAppID([MarshalAs(UnmanagedType.LPWStr)] string appId);
+            void BeginList(out uint minSlots, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object removed);
+            void AppendCategory([MarshalAs(UnmanagedType.LPWStr)] string category, IObjectArray items);
+            void AppendKnownCategory(int category);
+            void AddUserTasks(IObjectArray tasks);
+            void CommitList();
+            void GetRemovedDestinations(ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object removed);
+            void DeleteList([MarshalAs(UnmanagedType.LPWStr)] string appId);
+            void AbortList();
+        }
+
+        [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder file, int max, IntPtr findData, uint flags);
+            void GetIDList(out IntPtr pidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder name, int max);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder dir, int max);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder args, int max);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short hotkey);
+            void SetHotkey(short hotkey);
+            void GetShowCmd(out int showCmd);
+            void SetShowCmd(int showCmd);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder path, int max, out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+            void Resolve(IntPtr hwnd, uint flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        struct PROPERTYKEY { public Guid fmtid; public uint pid; }
+
+        // Only the VT_LPWSTR case is used. Two pointer-sized fields give the right size on x86 (16) and x64 (24).
+        [StructLayout(LayoutKind.Sequential)]
+        struct PROPVARIANT { public ushort vt, r1, r2, r3; public IntPtr p; public IntPtr p2; }
+
+        [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPropertyStore
+        {
+            void GetCount(out uint count);
+            void GetAt(uint index, out PROPERTYKEY key);
+            void GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
+            void SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
+            void Commit();
+        }
+
+        static object Create(string clsid)
+        {
+            return Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(clsid)));
+        }
+
+        static object MakeTask(string title, string args)
+        {
+            IShellLinkW link = (IShellLinkW)Create("00021401-0000-0000-C000-000000000046");
+            link.SetPath(Application.ExecutablePath);
+            link.SetArguments(args);
+            link.SetIconLocation(Application.ExecutablePath, 0);
+            link.SetDescription(title);
+
+            PROPERTYKEY titleKey = new PROPERTYKEY();
+            titleKey.fmtid = new Guid("F29F85E0-4FF9-1068-AB91-08002B27B3D9");
+            titleKey.pid = 2;
+            PROPVARIANT value = new PROPVARIANT();
+            value.vt = 31; // VT_LPWSTR
+            value.p = Marshal.StringToCoTaskMemUni(title);
+            try
+            {
+                IPropertyStore store = (IPropertyStore)link;
+                store.SetValue(ref titleKey, ref value);
+                store.Commit();
+            }
+            finally { Marshal.FreeCoTaskMem(value.p); }
+            return link;
+        }
+
+        public static void Update()
+        {
+            try
+            {
+                ICustomDestinationList list = (ICustomDestinationList)Create("77F10CF0-3DB5-4966-B520-B7C54FD35ED6");
+                Guid arrayId = typeof(IObjectArray).GUID;
+                uint slots;
+                object removed;
+                list.BeginList(out slots, ref arrayId, out removed);
+
+                IObjectCollection tasks = (IObjectCollection)Create("2D3468C1-36A7-43B6-AC24-D3F02FD9607A");
+                tasks.AddObject(MakeTask("Minimize to tray", "--hide"));
+                tasks.AddObject(MakeTask("Exit " + AppInfo.Name, "--exit"));
+                list.AddUserTasks((IObjectArray)tasks);
+                list.CommitList();
+            }
+            catch { } // The jump list is a convenience; never fail startup over it.
+        }
+    }
+
     static class Program
     {
         const string MutexName = @"Local\DisplayRotator.SingleInstance";
         const string ShowEventName = @"Local\DisplayRotator.Show";
+        const string HideEventName = @"Local\DisplayRotator.Hide";
+        const string ExitEventName = @"Local\DisplayRotator.Exit";
 
-        // Only one window/tray instance (it owns the hotkeys). A second launch shows the first one.
-        static void RunSingleInstance(int timeout, bool startInTray)
+        public enum Command { Show, Hide, Exit }
+
+        static System.Threading.RegisteredWaitHandle OnSignal(System.Threading.WaitHandle ev, Control form, MethodInvoker action)
+        {
+            return System.Threading.ThreadPool.RegisterWaitForSingleObject(ev, delegate
+            {
+                try { form.BeginInvoke(action); } catch { }
+            }, null, -1, false);
+        }
+
+        // Only one window/tray instance (it owns the hotkeys). A second launch passes its command to the first one:
+        // a plain launch shows it, --hide sends it to the tray, --exit closes it.
+        static void RunSingleInstance(int timeout, bool startInTray, Command command)
         {
             bool created;
             using (System.Threading.Mutex mutex = new System.Threading.Mutex(true, MutexName, out created))
             {
                 if (!created)
                 {
+                    string name = command == Command.Exit ? ExitEventName
+                        : command == Command.Hide ? HideEventName : ShowEventName;
                     try
                     {
-                        using (System.Threading.EventWaitHandle ev = System.Threading.EventWaitHandle.OpenExisting(ShowEventName))
+                        using (System.Threading.EventWaitHandle ev = System.Threading.EventWaitHandle.OpenExisting(name))
                             ev.Set();
                     }
                     catch { }
                     return;
                 }
+                if (command == Command.Exit) return;   // Nothing is running, so there is nothing to exit.
 
-                using (System.Threading.EventWaitHandle ev = new System.Threading.EventWaitHandle(
+                using (System.Threading.EventWaitHandle showEv = new System.Threading.EventWaitHandle(
                     false, System.Threading.EventResetMode.AutoReset, ShowEventName))
+                using (System.Threading.EventWaitHandle hideEv = new System.Threading.EventWaitHandle(
+                    false, System.Threading.EventResetMode.AutoReset, HideEventName))
+                using (System.Threading.EventWaitHandle exitEv = new System.Threading.EventWaitHandle(
+                    false, System.Threading.EventResetMode.AutoReset, ExitEventName))
                 {
-                    MainForm form = new MainForm(timeout, startInTray);
-                    System.Threading.RegisteredWaitHandle wait = System.Threading.ThreadPool.RegisterWaitForSingleObject(
-                        ev, delegate
-                        {
-                            try { form.BeginInvoke(new MethodInvoker(form.ShowFromTray)); } catch { }
-                        }, null, -1, false);
+                    MainForm form = new MainForm(timeout, startInTray || command == Command.Hide);
+                    JumpListTasks.Update();
+                    System.Threading.RegisteredWaitHandle w1 = OnSignal(showEv, form, form.ShowFromLaunch);
+                    System.Threading.RegisteredWaitHandle w2 = OnSignal(hideEv, form, form.HideToTray);
+                    System.Threading.RegisteredWaitHandle w3 = OnSignal(exitEv, form, form.ExitApp);
                     Application.Run(form);
-                    wait.Unregister(null);
+                    w1.Unregister(null); w2.Unregister(null); w3.Unregister(null);
                 }
             }
         }
@@ -1697,6 +1882,7 @@ namespace DisplayRotator
 
             bool toggle = false;
             bool tray = false;
+            Program.Command command = Program.Command.Show;
             bool flipped = MainForm.LoadFlipped();
             string device = null;
             int timeout = MainForm.LoadTimeout();
@@ -1707,6 +1893,8 @@ namespace DisplayRotator
                 if (a == "--toggle") toggle = true;
                 else if (a == "--flipped") flipped = true;
                 else if (a == "--tray") tray = true;
+                else if (a == "--hide") command = Program.Command.Hide;
+                else if (a == "--exit") command = Program.Command.Exit;
                 else if (a == "--display" && i + 1 < args.Length) device = args[++i];
                 else if (a == "--timeout" && i + 1 < args.Length)
                 {
@@ -1717,7 +1905,7 @@ namespace DisplayRotator
 
             if (!toggle)
             {
-                RunSingleInstance(timeout, tray);
+                RunSingleInstance(timeout, tray, command);
                 return 0;
             }
 
