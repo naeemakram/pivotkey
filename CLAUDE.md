@@ -25,6 +25,17 @@ with a countdown that reverts the change unless it is confirmed.
   (saved in `HKCU\Software\DisplayRotator\PortraitFlipped`), Toggle / Landscape / Portrait buttons.
 - Menu: **Settings** (portrait flipped, synced with the checkbox; confirmation timeout 10/15/30/60 s, saved in
   `HKCU\Software\DisplayRotator\TimeoutSeconds`, default 15, `--timeout` overrides it) and **Help > About** (F1).
+- Settings also has **Keyboard shortcuts...**, **Start with Windows** (`HKCU\...\CurrentVersion\Run\DisplayRotator`
+  = `"<exe>" --tray`) and **Keep running in the tray when closed** (`KeepInTray`, default on), plus Exit.
+- Tray icon (always shown while running): Toggle / Landscape / Portrait / Open / Exit; double-click opens the window.
+- Global hotkeys via `RegisterHotKey` on the main window handle (ids 1-4), stored as `Keys` ints in
+  `HotkeyToggle`, `HotkeyLandscape`, `HotkeyPortrait`, `HotkeyPortraitFlipped` (0 = none). Defaults:
+  Ctrl+Alt+Down toggle, Up landscape, Right portrait 90, Left portrait 270. They must include Ctrl or Alt.
+  Hotkeys are unregistered while the shortcut dialog is open. Hotkeys that another app already holds are reported in a tray balloon
+  and in the status line. Hotkey and tray actions also use the confirm/auto-revert dialog.
+- Single instance (`Local\DisplayRotator.SingleInstance` mutex). A second launch signals the
+  `Local\DisplayRotator.Show` event, so the running copy shows its window. `--toggle` runs as a separate process and isn't affected.
+  `--tray` starts hidden (`SetVisibleCore` creates the handle so hotkeys still register).
 - Version: `AppInfo.Version` in `DisplayRotator.cs` is the single source. It feeds the assembly/file version
   and the About box. Bump it for each release. Author: Naeem Akram Malik. License: MIT (`LICENSE`).
 - After every change a TopMost confirm dialog counts down. Only **Keep changes** (click or Alt+K) keeps the change.
