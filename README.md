@@ -8,6 +8,13 @@ so a wrong mode can never leave you with an unreadable screen.
 
 ![Display Rotator main window](Assets/screenshot.png)
 
+## Download
+
+Get `DisplayRotator.exe` from the [Releases](../../releases) page and run it. There is nothing to install.
+
+The exe isn't code-signed, so the first time you run it Windows may show **"Windows protected your PC"**.
+Click **More info > Run anyway**. You can also build it yourself from source in a few seconds (see [Build](#build)).
+
 ## Features
 
 - **One-click rotation**: Toggle, Landscape or Portrait for the selected display. It picks your HDMI or external screen by default.
@@ -16,10 +23,12 @@ so a wrong mode can never leave you with an unreadable screen.
   puts them back. Display Rotator restores the layout you last had in landscape or portrait, and reverting a change puts
   every window back exactly where it was. You can turn it off in Settings.
 - **Tray icon**: rotate from the tray menu, and keep the app running in the background so the shortcuts keep working.
+  Right-click the taskbar button for **Minimize to tray** or **Exit**.
 - **Safe by design**: every change has to be confirmed, otherwise it reverts automatically (10-60 s, configurable).
 - **Start with Windows** (optional), starting hidden in the tray.
 - **Flipped portrait** support (rotate 270 instead of 90) for monitors that pivot the other way.
-- **Built-in guide**: Help > How to use (F1) explains every feature, and it opens automatically on first start.
+- **Built-in guide**: Help > How to use (F1) explains every feature. It opens automatically on first start,
+  and every start if you tick **Always open on start**.
 - **No install, no dependencies**: a single small exe that uses the .NET Framework already built into Windows.
 
 ## Keyboard shortcuts
@@ -38,6 +47,8 @@ Change them in **Settings > Keyboard shortcuts...**. Display Rotator tells you i
 ```bat
 DisplayRotator.exe                         open the window (or show the running copy)
 DisplayRotator.exe --tray                  start hidden in the tray
+DisplayRotator.exe --hide                  send the running copy to the tray
+DisplayRotator.exe --exit                  quit the running copy
 DisplayRotator.exe --toggle                toggle the external screen, confirm, exit
 DisplayRotator.exe --toggle --flipped      same, but portrait = 270 degrees
 DisplayRotator.exe --toggle --display \\.\DISPLAY2 --timeout 10
@@ -59,7 +70,9 @@ Build.bat
 It compiles `DisplayRotator.cs` with the C# compiler that ships with Windows
 (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`) and embeds `DisplayRotator.ico`.
 
-A PowerShell version, `Toggle-Display2Orientation.ps1`, is also included (`-List`, `-Mode Toggle|Portrait|Landscape`).
+A simpler PowerShell script, `Toggle-Display2Orientation.ps1`, is also included for scripting. It targets
+`\\.\DISPLAY2` by default: run it with `-List` to see your screens, and pick one with `-DeviceName`. Other options are
+`-Mode Toggle|Portrait|Landscape`, `-PortraitRotation 90|270` and `-Timeout <seconds>`.
 
 ## Author
 

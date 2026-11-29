@@ -91,7 +91,7 @@ with a countdown that reverts the change unless it is confirmed.
 - Always keep the auto-revert. A wrong mode can leave a screen unreadable.
 
 ## Build / test
-Everything lives in the project root (`C:\Users\Naeem Malik\Documents\sources\Rotator`).
+Everything lives in the project root.
 ```bat
 Build.bat
 DisplayRotator.exe
