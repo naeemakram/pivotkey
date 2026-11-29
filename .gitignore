@@ -1,6 +1,28 @@
 # Build output (rebuild with Build.bat)
 *.exe
 *.pdb
+bin/
+obj/
 
 # Local Claude Code state
 .claude/
+
+# Private notes (not for the public repo)
+PUBLISHING.md
+
+# Windows
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Editors / IDEs
+.vs/
+.vscode/
+*.suo
+*.user
+.idea/
+
+# Python (Assets/make_icon.py)
+__pycache__/
+*.pyc
+.venv/
