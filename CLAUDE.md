@@ -12,13 +12,16 @@ with a countdown that reverts the change unless it is confirmed.
 - `Toggle-Display2Orientation.ps1` - PowerShell version (works). Options: `-List`, `-Mode Toggle|Portrait|Landscape`,
   `-PortraitRotation 90|270`, `-Timeout <3-120>`, `-DeviceName '\\.\DISPLAY2'`. Asks "type y + Enter" with a countdown.
   Run from a PowerShell console, not ISE (needs `[Console]::KeyAvailable`).
-- `DisplayRotator\DisplayRotator.cs` - single-file WinForms app (works).
-- `DisplayRotator.ico` - app icon. `build.bat` embeds it twice: `/win32icon` (Explorer/taskbar) and
+- `DisplayRotator.cs` - single-file WinForms app (works). Stored as ASCII (see `.gitattributes`).
+- `README.md` - user-facing description, screenshot in `Assets\screenshot.png`.
+- `DisplayRotator.ico` - app icon. `Build.bat` embeds it twice: `/win32icon` (Explorer/taskbar) and
   `/resource:DisplayRotator.ico,DisplayRotator.ico` (loaded by `AppInfo.Icon` for the window icons).
 - `Assets\` - icon source (Gemini JPG), transparent `icon.png`, `make_icon.py` (Pillow) that removes the fake
   checkerboard and rebuilds the `.ico`, and `icon-prompt.md` with the Gemini prompt.
-- `DisplayRotator\build.bat` - builds `DisplayRotator.exe` with Windows' built-in
+- `Build.bat` - builds `DisplayRotator.exe` with Windows' built-in
   `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`. No Visual Studio or .NET SDK needed.
+  It ends with `pause`; for automated builds, run the same csc command directly. The exe is git-ignored.
+  If the app is running (tray), the exe is locked. Exit it first or build to another `/out:` path.
 
 ## DisplayRotator.exe
 - UI: display dropdown (defaults to the HDMI screen), "Portrait is flipped (270)" checkbox
@@ -67,11 +70,11 @@ with a countdown that reverts the change unless it is confirmed.
 - Always keep the auto-revert. A wrong mode can leave a screen unreadable.
 
 ## Build / test
+Everything lives in the project root (`C:\Users\Naeem Malik\Documents\sources\Rotator`).
 ```bat
-cd C:\Scripts\DisplayRotator
-build.bat
+Build.bat
 DisplayRotator.exe
 ```
 ```powershell
-C:\Scripts\Toggle-Display2Orientation.ps1 -List
+.\Toggle-Display2Orientation.ps1 -List
 ```
