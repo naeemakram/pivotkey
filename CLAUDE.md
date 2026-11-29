@@ -39,6 +39,16 @@ with a countdown that reverts the change unless it is confirmed.
 - Single instance (`Local\DisplayRotator.SingleInstance` mutex). A second launch signals the
   `Local\DisplayRotator.Show` event, so the running copy shows its window. `--toggle` runs as a separate process and isn't affected.
   `--tray` starts hidden (`SetVisibleCore` creates the handle so hotkeys still register).
+- **Window layout memory** (`WindowLayout`, setting `RestoreWindows`, default on): `Displays.ChangeWithConfirm`
+  (the single path for the window, tray, hotkeys and `--toggle`) captures the top-level windows on the display before rotating.
+  It saves them under `<device>#L` or `#P` in `%LOCALAPPDATA%\DisplayRotator\layouts.txt` (tab-separated: key, hwnd, pid, maximized,
+  l, t, r, b). On revert it restores that capture. On keep it restores the saved layout for the new orientation.
+  Restores run on timers at 600 and 1500 ms, because Windows rearranges windows asynchronously after a mode change. `--toggle`
+  calls `WindowLayout.WaitForPending()` before exiting.
+  Gotchas: enumerate/move inside `SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)` so rects aren't
+  DPI-virtualized. Skip minimized, owned, tool, cloaked and untitled windows and our own windows. Check the pid so a
+  reused HWND isn't moved. Elevated windows can't be moved (UIPI), which is ignored. Maximized windows are only moved back if they
+  landed on another monitor.
 - Version: `AppInfo.Version` in `DisplayRotator.cs` is the single source. It feeds the assembly/file version
   and the About box. Bump it for each release. Author: Naeem Akram Malik. License: MIT (`LICENSE`).
 - After every change a TopMost confirm dialog counts down. Only **Keep changes** (click or Alt+K) keeps the change.

@@ -33,7 +33,7 @@ namespace DisplayRotator
     static class AppInfo
     {
         // Bump this for every release. It feeds the assembly version and the About box.
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
         public const string Name = "Display Rotator";
         public const string Author = "Naeem Akram Malik";
         public const string Copyright = "Copyright (c) 2026 Naeem Akram Malik";
@@ -115,6 +115,47 @@ namespace DisplayRotator
 
         [DllImport("user32.dll")]
         public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        // --- Window layout (see WindowLayout) ---
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct MONITORINFOEX
+        {
+            public int cbSize;
+            public RECT rcMonitor, rcWork;
+            public int dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
+        }
+
+        public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+        public const uint GW_OWNER = 4;
+        public const int GWL_EXSTYLE = -20;
+        public const int WS_EX_TOOLWINDOW = 0x80;
+        public const int DWMWA_CLOAKED = 14;
+        public const uint MONITOR_DEFAULTTONULL = 0;
+        public const int SW_MAXIMIZE = 3, SW_RESTORE = 9;
+        public const uint SWP_NOSIZE = 0x1, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
+        public static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+        [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+        [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFOEX info);
+        [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
 
         public static DEVMODE NewDevMode()
         {
@@ -423,6 +464,243 @@ namespace DisplayRotator
         }
     }
 
+    class WinRec
+    {
+        public IntPtr Hwnd;
+        public uint Pid;
+        public bool Maximized;
+        public string Device;
+        public Native.RECT Rect;
+    }
+
+    // Remembers where windows were on a display, per orientation (landscape / portrait), and puts them back.
+    // Windows moves and resizes windows when a screen is rotated but never restores them.
+    // Layouts are kept in %LOCALAPPDATA%\DisplayRotator\layouts.txt, so the tray app and --toggle share them.
+    static class WindowLayout
+    {
+        static readonly List<Timer> pending = new List<Timer>();
+
+        public static bool Enabled
+        {
+            get { return Prefs.GetInt("RestoreWindows", 1) == 1; }
+            set { Prefs.SetInt("RestoreWindows", value ? 1 : 0); }
+        }
+
+        public static string Key(string device, int orientation)
+        {
+            return device.ToUpperInvariant() + "#" + (orientation % 2 == 1 ? "P" : "L");
+        }
+
+        static string FilePath
+        {
+            get
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    @"DisplayRotator\layouts.txt");
+            }
+        }
+
+        // Read and move windows in physical pixels, whatever DPI each monitor uses.
+        static IntPtr EnterPerMonitorDpi()
+        {
+            try { return Native.SetThreadDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); }
+            catch (EntryPointNotFoundException) { return IntPtr.Zero; }
+        }
+
+        static void LeaveDpi(IntPtr old)
+        {
+            if (old == IntPtr.Zero) return;
+            try { Native.SetThreadDpiAwarenessContext(old); } catch (EntryPointNotFoundException) { }
+        }
+
+        public static string MonitorDevice(IntPtr hwnd)
+        {
+            IntPtr mon = Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONULL);
+            if (mon == IntPtr.Zero) return null;
+            Native.MONITORINFOEX mi = new Native.MONITORINFOEX();
+            mi.cbSize = Marshal.SizeOf(typeof(Native.MONITORINFOEX));
+            return Native.GetMonitorInfo(mon, ref mi) ? mi.szDevice : null;
+        }
+
+        // Normal app windows only: visible, not minimized, unowned, not tool windows, not cloaked, has a title.
+        static bool IsCandidate(IntPtr h, uint selfPid)
+        {
+            if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) return false;
+            if (Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero) return false;
+            if ((Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_TOOLWINDOW) != 0) return false;
+            if (Native.GetWindowTextLength(h) == 0) return false;
+            int cloaked;
+            try
+            {
+                if (Native.DwmGetWindowAttribute(h, Native.DWMWA_CLOAKED, out cloaked, 4) == 0 && cloaked != 0) return false;
+            }
+            catch (DllNotFoundException) { }
+            uint pid;
+            Native.GetWindowThreadProcessId(h, out pid);
+            return pid != selfPid;
+        }
+
+        public static List<WinRec> Capture(string device)
+        {
+            List<WinRec> list = new List<WinRec>();
+            uint self = (uint)Process.GetCurrentProcess().Id;
+            IntPtr old = EnterPerMonitorDpi();
+            try
+            {
+                Native.EnumWindows(delegate(IntPtr h, IntPtr l)
+                {
+                    if (!IsCandidate(h, self)) return true;
+                    string dev = MonitorDevice(h);
+                    if (dev == null || !string.Equals(dev, device, StringComparison.OrdinalIgnoreCase)) return true;
+                    WinRec r = new WinRec();
+                    r.Hwnd = h;
+                    r.Device = dev;
+                    Native.GetWindowThreadProcessId(h, out r.Pid);
+                    r.Maximized = Native.IsZoomed(h);
+                    Native.GetWindowRect(h, out r.Rect);
+                    list.Add(r);
+                    return true;
+                }, IntPtr.Zero);
+            }
+            finally { LeaveDpi(old); }
+            return list;
+        }
+
+        // Returns how many windows were moved. Skips windows that closed, or that the user minimized or maximized since.
+        public static int Restore(List<WinRec> list)
+        {
+            int moved = 0;
+            IntPtr old = EnterPerMonitorDpi();
+            try
+            {
+                foreach (WinRec r in list)
+                {
+                    uint pid;
+                    if (!Native.IsWindow(r.Hwnd)) continue;
+                    Native.GetWindowThreadProcessId(r.Hwnd, out pid);
+                    if (pid != r.Pid || Native.IsIconic(r.Hwnd)) continue;
+
+                    if (r.Maximized)
+                    {
+                        // Windows already re-maximizes it to the new size; only fix it if it ended up on another screen.
+                        string dev = MonitorDevice(r.Hwnd);
+                        if (string.Equals(dev, r.Device, StringComparison.OrdinalIgnoreCase)) continue;
+                        Native.ShowWindow(r.Hwnd, Native.SW_RESTORE);
+                        Native.SetWindowPos(r.Hwnd, IntPtr.Zero, r.Rect.Left + 40, r.Rect.Top + 40, 0, 0,
+                            Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+                        Native.ShowWindow(r.Hwnd, Native.SW_MAXIMIZE);
+                        moved++;
+                    }
+                    else
+                    {
+                        if (Native.IsZoomed(r.Hwnd)) continue;
+                        Native.RECT now;
+                        Native.GetWindowRect(r.Hwnd, out now);
+                        if (now.Left == r.Rect.Left && now.Top == r.Rect.Top &&
+                            now.Right == r.Rect.Right && now.Bottom == r.Rect.Bottom) continue;
+                        if (Native.SetWindowPos(r.Hwnd, IntPtr.Zero, r.Rect.Left, r.Rect.Top,
+                                r.Rect.Right - r.Rect.Left, r.Rect.Bottom - r.Rect.Top,
+                                Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER))
+                            moved++;
+                    }
+                }
+            }
+            finally { LeaveDpi(old); }
+            return moved;
+        }
+
+        // Windows rearranges windows a moment after a mode change, so restore after it has settled (twice, to be sure).
+        public static void ScheduleRestore(List<WinRec> list)
+        {
+            if (list == null || list.Count == 0) return;
+            foreach (int delay in new int[] { 600, 1500 })
+            {
+                Timer t = new Timer();
+                t.Interval = delay;
+                t.Tick += delegate
+                {
+                    t.Stop();
+                    pending.Remove(t);
+                    t.Dispose();
+                    try { Restore(list); } catch { }
+                };
+                pending.Add(t);
+                t.Start();
+            }
+        }
+
+        // For short-lived processes (--toggle): keep pumping messages until scheduled restores have run.
+        public static void WaitForPending()
+        {
+            DateTime until = DateTime.Now.AddSeconds(3);
+            while (pending.Count > 0 && DateTime.Now < until)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(20);
+            }
+        }
+
+        public static List<WinRec> Load(string key)
+        {
+            List<WinRec> list = new List<WinRec>();
+            try
+            {
+                if (!File.Exists(FilePath)) return list;
+                foreach (string line in File.ReadAllLines(FilePath))
+                {
+                    WinRec r = Parse(line);
+                    if (r != null && line.StartsWith(key + "\t", StringComparison.OrdinalIgnoreCase)) list.Add(r);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        // Replaces the layout for key, and drops entries of windows that no longer exist.
+        public static void Store(string key, List<WinRec> list)
+        {
+            try
+            {
+                List<string> lines = new List<string>();
+                if (File.Exists(FilePath))
+                    foreach (string line in File.ReadAllLines(FilePath))
+                    {
+                        WinRec r = Parse(line);
+                        if (r == null || line.StartsWith(key + "\t", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (Native.IsWindow(r.Hwnd)) lines.Add(line);
+                    }
+                foreach (WinRec r in list)
+                    lines.Add(string.Join("\t", new string[] {
+                        key, r.Hwnd.ToInt64().ToString(), r.Pid.ToString(), r.Maximized ? "1" : "0",
+                        r.Rect.Left.ToString(), r.Rect.Top.ToString(), r.Rect.Right.ToString(), r.Rect.Bottom.ToString() }));
+                Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                File.WriteAllLines(FilePath, lines.ToArray());
+            }
+            catch { }
+        }
+
+        // Line: key \t hwnd \t pid \t maximized \t left \t top \t right \t bottom   (key = device#L or device#P)
+        static WinRec Parse(string line)
+        {
+            string[] p = line.Split('\t');
+            if (p.Length != 8) return null;
+            try
+            {
+                WinRec r = new WinRec();
+                r.Device = p[0].Substring(0, Math.Max(0, p[0].LastIndexOf('#')));
+                r.Hwnd = new IntPtr(long.Parse(p[1]));
+                r.Pid = uint.Parse(p[2]);
+                r.Maximized = p[3] == "1";
+                r.Rect.Left = int.Parse(p[4]);
+                r.Rect.Top = int.Parse(p[5]);
+                r.Rect.Right = int.Parse(p[6]);
+                r.Rect.Bottom = int.Parse(p[7]);
+                return r;
+            }
+            catch { return null; }
+        }
+    }
+
     static class Displays
     {
         public static List<DisplayInfo> GetAll()
@@ -548,13 +826,35 @@ namespace DisplayRotator
             int original = CurrentOrientation(deviceName);
             if (original == orientation) return;
 
+            // Remember the current layout before Windows rearranges it.
+            bool remember = WindowLayout.Enabled;
+            List<WinRec> before = null;
+            if (remember)
+            {
+                try
+                {
+                    before = WindowLayout.Capture(deviceName);
+                    WindowLayout.Store(WindowLayout.Key(deviceName, original), before);
+                }
+                catch { remember = false; }
+            }
+
             SetOrientation(deviceName, orientation);
 
             bool keep;
             using (ConfirmForm c = new ConfirmForm(timeoutSeconds))
                 keep = c.ShowDialog(owner) == DialogResult.Yes;
 
-            if (!keep) SetOrientation(deviceName, original);
+            if (!keep)
+            {
+                SetOrientation(deviceName, original);
+                if (remember) WindowLayout.ScheduleRestore(before);
+            }
+            else if (remember)
+            {
+                // Put back the layout last used in this orientation, if there is one.
+                WindowLayout.ScheduleRestore(WindowLayout.Load(WindowLayout.Key(deviceName, orientation)));
+            }
         }
     }
 
@@ -1013,6 +1313,11 @@ namespace DisplayRotator
             keepInTray.Checked = Prefs.KeepInTray;
             keepInTray.CheckedChanged += delegate { Prefs.KeepInTray = keepInTray.Checked; };
 
+            ToolStripMenuItem restoreWindows = new ToolStripMenuItem("&Restore window positions after rotating");
+            restoreWindows.CheckOnClick = true;
+            restoreWindows.Checked = WindowLayout.Enabled;
+            restoreWindows.CheckedChanged += delegate { WindowLayout.Enabled = restoreWindows.Checked; };
+
             ToolStripMenuItem exit = new ToolStripMenuItem("E&xit");
             exit.Click += delegate { ExitApp(); };
 
@@ -1020,6 +1325,7 @@ namespace DisplayRotator
             settings.DropDownItems.Add(flippedMenu);
             settings.DropDownItems.Add(timeoutMenu);
             settings.DropDownItems.Add(shortcuts);
+            settings.DropDownItems.Add(restoreWindows);
             settings.DropDownItems.Add(new ToolStripSeparator());
             settings.DropDownItems.Add(startup);
             settings.DropDownItems.Add(keepInTray);
@@ -1249,6 +1555,7 @@ namespace DisplayRotator
 
                 int orientation = target.IsPortrait ? 0 : (flipped ? 3 : 1);
                 Displays.ChangeWithConfirm(null, target.DeviceName, orientation, timeout);
+                WindowLayout.WaitForPending();
                 return 0;
             }
             catch (Exception ex)

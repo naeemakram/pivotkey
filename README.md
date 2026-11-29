@@ -12,6 +12,9 @@ so a wrong mode can never leave you with an unreadable screen.
 
 - **One-click rotation**: Toggle, Landscape or Portrait for the selected display. It picks your HDMI or external screen by default.
 - **System-wide keyboard shortcuts** that work in any app, on any graphics card (unlike the old driver-based Ctrl+Alt+Arrow keys).
+- **Remembers your window layout** for each orientation. Windows shuffles your windows when a screen rotates and never
+  puts them back. Display Rotator restores the layout you last had in landscape or portrait, and reverting a change puts
+  every window back exactly where it was. You can turn it off in Settings.
 - **Tray icon**: rotate from the tray menu, and keep the app running in the background so the shortcuts keep working.
 - **Safe by design**: every change has to be confirmed, otherwise it reverts automatically (10-60 s, configurable).
 - **Start with Windows** (optional), starting hidden in the tray.
