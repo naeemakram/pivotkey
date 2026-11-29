@@ -25,7 +25,8 @@ with a countdown that reverts the change unless it is confirmed.
 
 ## DisplayRotator.exe
 - UI: display dropdown (defaults to the HDMI screen), "Portrait is flipped (270)" checkbox
-  (saved in `HKCU\Software\DisplayRotator\PortraitFlipped`), Toggle / Landscape / Portrait buttons.
+  (saved in `HKCU\Software\DisplayRotator\PortraitFlipped`), Toggle / Landscape / Portrait buttons. Their icons are
+  drawn in code by `ButtonIcons` (sized from the font height, no image files).
 - Menu: **Settings** (portrait flipped, synced with the checkbox; confirmation timeout 10/15/30/60 s, saved in
   `HKCU\Software\DisplayRotator\TimeoutSeconds`, default 15, `--timeout` overrides it) and **Help > About** (F1).
 - Settings also has **Keyboard shortcuts...**, **Start with Windows** (`HKCU\...\CurrentVersion\Run\DisplayRotator`
@@ -60,7 +61,7 @@ with a countdown that reverts the change unless it is confirmed.
   A second launch while the app sits in the tray also counts as a start (`MainForm.ShowFromLaunch`). **Keep it in sync when features or settings change.**
   Note that `DrawToBitmap` doesn't render RichTextBox content. To screenshot it, show it on screen and use `CopyFromScreen`.
 - Version: `AppInfo.Version` in `DisplayRotator.cs` is the single source. It feeds the assembly/file version
-  and the About box. Bump it for each release. Author: Naeem Akram Malik. License: MIT (`LICENSE`).
+  and the About box. Bump it for each release. Author: Naeem Akram Malik (LinkedIn URL in `AppInfo.LinkedIn`, linked from the About box). License: MIT (`LICENSE`).
 - After every change a TopMost confirm dialog counts down. Only **Keep changes** (click or Alt+K) keeps the change.
   Enter, Esc, closing the dialog or the timeout all revert.
 - CLI: `DisplayRotator.exe --toggle [--flipped] [--timeout N] [--display \\.\DISPLAY2]`

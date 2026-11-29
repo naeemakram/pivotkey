@@ -63,7 +63,7 @@ A PowerShell version, `Toggle-Display2Orientation.ps1`, is also included (`-List
 
 ## Author
 
-Created by **Naeem Akram Malik**.
+Created by **Naeem Akram Malik**. Connect on [LinkedIn](https://www.linkedin.com/in/naeemakrammalik/).
 
 - [testautomationtv.com](https://testautomationtv.com) - Test Automation TV
 - [demo.testautomationtv.com](https://demo.testautomationtv.com) - free QA automation practice site

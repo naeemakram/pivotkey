@@ -36,10 +36,11 @@ namespace DisplayRotator
     static class AppInfo
     {
         // Bump this for every release. It feeds the assembly version and the About box.
-        public const string Version = "1.4.0";
+        public const string Version = "1.5.0";
         public const string Name = "Display Rotator";
         public const string Author = "Naeem Akram Malik";
         public const string Copyright = "Copyright (c) 2026 Naeem Akram Malik";
+        public const string LinkedIn = "https://www.linkedin.com/in/naeemakrammalik/";
 
         static Icon icon;
 
@@ -983,6 +984,9 @@ namespace DisplayRotator
                 "Switches a monitor between landscape and portrait, and reverts the change " +
                 "automatically unless you confirm it.", 12));
             layout.Controls.Add(MakeLabel("Created by " + AppInfo.Author, 0));
+            LinkLabel linkedIn = MakeLink("Connect on LinkedIn", AppInfo.LinkedIn, null);
+            linkedIn.Margin = new Padding(0, 0, 0, 2);
+            layout.Controls.Add(linkedIn);
             layout.Controls.Add(MakeLabel(AppInfo.Copyright, 0));
             layout.Controls.Add(MakeLabel("Released under the MIT License.", 12));
 
@@ -1018,14 +1022,20 @@ namespace DisplayRotator
 
         LinkLabel MakeLink(string domain, string description)
         {
+            return MakeLink(domain, "https://" + domain, description);
+        }
+
+        // text is the clickable part; description (optional) follows it as plain text.
+        LinkLabel MakeLink(string text, string url, string description)
+        {
             LinkLabel l = new LinkLabel();
-            l.Text = domain + "  -  " + description;
-            l.LinkArea = new LinkArea(0, domain.Length);
+            l.Text = description == null ? text : text + "  -  " + description;
+            l.LinkArea = new LinkArea(0, text.Length);
             l.AutoSize = true;
             l.Margin = new Padding(12, 0, 0, 2);
             l.LinkClicked += delegate
             {
-                try { Process.Start("https://" + domain); }
+                try { Process.Start(url); }
                 catch (Exception ex)
                 {
                     MessageBox.Show(this, "Could not open the browser: " + ex.Message, Text,
@@ -1033,6 +1043,71 @@ namespace DisplayRotator
                 }
             };
             return l;
+        }
+    }
+
+    // Button icons drawn in code, so they stay sharp at any DPI (size comes from the font height) and need no files.
+    static class ButtonIcons
+    {
+        public enum Kind { Toggle, Landscape, Portrait }
+
+        static readonly Color Accent = Color.FromArgb(0, 120, 212);
+        static readonly Color ScreenFill = Color.FromArgb(204, 228, 247);
+
+        public static Bitmap Make(Kind kind, int size)
+        {
+            Bitmap bmp = new Bitmap(size, size);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                float s = size;
+                if (kind == Kind.Landscape) Monitor(g, s, new RectangleF(s * 0.06f, s * 0.14f, s * 0.88f, s * 0.56f));
+                else if (kind == Kind.Portrait) Monitor(g, s, new RectangleF(s * 0.25f, s * 0.04f, s * 0.50f, s * 0.70f));
+                else RotateArrow(g, s);
+            }
+            return bmp;
+        }
+
+        // A screen with a neck and a foot under it.
+        static void Monitor(Graphics g, float s, RectangleF screen)
+        {
+            float w = Math.Max(1.2f, s / 12f);
+            using (Pen frame = new Pen(SystemColors.ControlText, w))
+            using (SolidBrush fill = new SolidBrush(ScreenFill))
+            using (Pen stand = new Pen(SystemColors.ControlText, w))
+            {
+                g.FillRectangle(fill, screen);
+                g.DrawRectangle(frame, screen.X, screen.Y, screen.Width, screen.Height);
+                float cx = screen.X + screen.Width / 2f;
+                float foot = s * 0.90f;
+                g.DrawLine(stand, cx, screen.Bottom, cx, foot);
+                g.DrawLine(stand, cx - s * 0.17f, foot, cx + s * 0.17f, foot);
+            }
+        }
+
+        // A clockwise circular arrow.
+        static void RotateArrow(Graphics g, float s)
+        {
+            float w = Math.Max(1.5f, s / 9f);
+            RectangleF ring = new RectangleF(s * 0.16f, s * 0.16f, s * 0.68f, s * 0.68f);
+            const float start = 300f, sweep = 280f;   // degrees; 0 = 3 o'clock, clockwise
+            using (Pen pen = new Pen(Accent, w))
+            using (SolidBrush brush = new SolidBrush(Accent))
+            {
+                g.DrawArc(pen, ring, start, sweep);
+
+                // Arrowhead at the end of the arc, pointing along the clockwise tangent.
+                double a = (start + sweep) * Math.PI / 180.0;
+                float r = ring.Width / 2f, cx = ring.X + r, cy = ring.Y + r;
+                float ex = cx + r * (float)Math.Cos(a), ey = cy + r * (float)Math.Sin(a);
+                float tx = -(float)Math.Sin(a), ty = (float)Math.Cos(a);     // tangent (clockwise)
+                float nx = (float)Math.Cos(a), ny = (float)Math.Sin(a);      // outward normal
+                float len = s * 0.26f, half = s * 0.17f;
+                g.FillPolygon(brush, new PointF[] {
+                    new PointF(ex + tx * len * 0.6f, ey + ty * len * 0.6f),
+                    new PointF(ex - tx * len * 0.4f + nx * half, ey - ty * len * 0.4f + ny * half),
+                    new PointF(ex - tx * len * 0.4f - nx * half, ey - ty * len * 0.4f - ny * half) });
+            }
         }
     }
 
@@ -1262,9 +1337,9 @@ namespace DisplayRotator
                 SaveFlipped(flippedBox.Checked);
             };
 
-            Button toggleButton = MakeButton("&Toggle", delegate { Apply(-1, false); });
-            Button landscapeButton = MakeButton("&Landscape", delegate { Apply(0, false); });
-            Button portraitButton = MakeButton("&Portrait", delegate { Apply(PortraitValue(), false); });
+            Button toggleButton = MakeButton("&Toggle", ButtonIcons.Kind.Toggle, delegate { Apply(-1, false); });
+            Button landscapeButton = MakeButton("&Landscape", ButtonIcons.Kind.Landscape, delegate { Apply(0, false); });
+            Button portraitButton = MakeButton("&Portrait", ButtonIcons.Kind.Portrait, delegate { Apply(PortraitValue(), false); });
 
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.AutoSize = true;
@@ -1587,12 +1662,17 @@ namespace DisplayRotator
                 timeoutItems[i].Checked = TimeoutChoices[i] == timeout;
         }
 
-        Button MakeButton(string text, EventHandler onClick)
+        Button MakeButton(string text, ButtonIcons.Kind icon, EventHandler onClick)
         {
             Button b = new Button();
             b.Text = text;
             b.AutoSize = true;
             b.MinimumSize = new Size(100, 0);
+            b.Padding = new Padding(4, 2, 4, 2);
+            b.Image = ButtonIcons.Make(icon, (int)Math.Round(Font.Height * 1.35));
+            b.ImageAlign = ContentAlignment.MiddleLeft;
+            b.TextAlign = ContentAlignment.MiddleRight;
+            b.TextImageRelation = TextImageRelation.ImageBeforeText;
             b.Click += onClick;
             return b;
         }
