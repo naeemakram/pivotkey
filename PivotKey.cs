@@ -1,15 +1,15 @@
-// Display Rotator - toggle a monitor between landscape and portrait.
+// PivotKey - toggle a monitor between landscape and portrait.
 // Single-file WinForms app for .NET Framework 4.x (C# 5), built with the
 // csc.exe that ships with Windows. See build.bat.
 //
 // Usage:
-//   DisplayRotator.exe                      open the window
-//   DisplayRotator.exe --tray               start hidden in the tray
-//   DisplayRotator.exe --hide               send the running copy to the tray (taskbar jump list)
-//   DisplayRotator.exe --exit               quit the running copy (taskbar jump list)
-//   DisplayRotator.exe --toggle             toggle the HDMI/external screen, confirm, exit
-//   DisplayRotator.exe --toggle --flipped   same, but portrait = 270 degrees
-//   DisplayRotator.exe --toggle --display \\.\DISPLAY2 --timeout 10
+//   PivotKey.exe                      open the window
+//   PivotKey.exe --tray               start hidden in the tray
+//   PivotKey.exe --hide               send the running copy to the tray (taskbar jump list)
+//   PivotKey.exe --exit               quit the running copy (taskbar jump list)
+//   PivotKey.exe --toggle             toggle the HDMI/external screen, confirm, exit
+//   PivotKey.exe --toggle --flipped   same, but portrait = 270 degrees
+//   PivotKey.exe --toggle --display \\.\DISPLAY2 --timeout 10
 
 using System;
 using System.Collections.Generic;
@@ -23,28 +23,28 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle(DisplayRotator.AppInfo.Name)]
-[assembly: AssemblyProduct(DisplayRotator.AppInfo.Name)]
+[assembly: AssemblyTitle(PivotKey.AppInfo.Name)]
+[assembly: AssemblyProduct(PivotKey.AppInfo.Name)]
 [assembly: AssemblyDescription("Toggle a monitor between landscape and portrait.")]
-[assembly: AssemblyCompany(DisplayRotator.AppInfo.Author)]
-[assembly: AssemblyCopyright(DisplayRotator.AppInfo.Copyright)]
-[assembly: AssemblyVersion(DisplayRotator.AppInfo.Version)]
-[assembly: AssemblyFileVersion(DisplayRotator.AppInfo.Version)]
+[assembly: AssemblyCompany(PivotKey.AppInfo.Author)]
+[assembly: AssemblyCopyright(PivotKey.AppInfo.Copyright)]
+[assembly: AssemblyVersion(PivotKey.AppInfo.Version)]
+[assembly: AssemblyFileVersion(PivotKey.AppInfo.Version)]
 
-namespace DisplayRotator
+namespace PivotKey
 {
     static class AppInfo
     {
         // Bump this for every release. It feeds the assembly version and the About box.
-        public const string Version = "1.5.0";
-        public const string Name = "Display Rotator";
+        public const string Version = "1.6.0";
+        public const string Name = "PivotKey";
         public const string Author = "Naeem Akram Malik";
         public const string Copyright = "Copyright (c) 2026 Naeem Akram Malik";
         public const string LinkedIn = "https://www.linkedin.com/in/naeemakrammalik/";
 
         static Icon icon;
 
-        // DisplayRotator.ico is embedded by build.bat (/resource). Null if missing: forms then use the default.
+        // PivotKey.ico is embedded by build.bat (/resource). Null if missing: forms then use the default.
         public static Icon Icon
         {
             get
@@ -53,7 +53,7 @@ namespace DisplayRotator
                 {
                     try
                     {
-                        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("DisplayRotator.ico"))
+                        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("PivotKey.ico"))
                             if (s != null) icon = new Icon(s);
                     }
                     catch { }
@@ -176,12 +176,61 @@ namespace DisplayRotator
         }
     }
 
-    // Settings stored under HKCU\Software\DisplayRotator.
+    // Settings stored under HKCU\Software\PivotKey.
     static class Prefs
     {
-        const string Key = @"Software\DisplayRotator";
+        public const string Key = @"Software\PivotKey";
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        const string RunValue = "DisplayRotator";
+        const string RunValue = "PivotKey";
+
+        // The app was called "Display Rotator" before 1.6.0. Carry its settings, its Start with Windows entry and
+        // its saved window layouts over once, then remove the old registry entries.
+        const string OldKey = @"Software\DisplayRotator";
+        const string OldRunValue = "DisplayRotator";
+
+        public static void MigrateFromDisplayRotator()
+        {
+            try
+            {
+                using (RegistryKey oldKey = Registry.CurrentUser.OpenSubKey(OldKey))
+                {
+                    if (oldKey != null)
+                    {
+                        using (RegistryKey existing = Registry.CurrentUser.OpenSubKey(Key))
+                        {
+                            if (existing == null)
+                                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Key))
+                                    foreach (string name in oldKey.GetValueNames())
+                                        k.SetValue(name, oldKey.GetValue(name), oldKey.GetValueKind(name));
+                        }
+                    }
+                }
+                if (Registry.CurrentUser.OpenSubKey(OldKey) != null) Registry.CurrentUser.DeleteSubKeyTree(OldKey, false);
+
+                bool hadRun;
+                using (RegistryKey run = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                {
+                    hadRun = run != null && run.GetValue(OldRunValue) != null;
+                    if (hadRun) run.DeleteValue(OldRunValue, false);
+                }
+                if (hadRun) StartWithWindows = true;
+            }
+            catch { }
+
+            try
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string oldFile = Path.Combine(local, @"DisplayRotator\layouts.txt");
+                string newFile = Path.Combine(local, @"PivotKey\layouts.txt");
+                if (File.Exists(oldFile) && !File.Exists(newFile))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(newFile));
+                    File.Move(oldFile, newFile);
+                    try { Directory.Delete(Path.GetDirectoryName(oldFile)); } catch { }   // only if now empty
+                }
+            }
+            catch { }
+        }
 
         public static int GetInt(string name, int defaultValue)
         {
@@ -370,7 +419,7 @@ namespace DisplayRotator
             layout.ColumnCount = 2;
 
             Label hint = new Label();
-            hint.Text = "These work anywhere while Display Rotator is running (also from the tray).\n" +
+            hint.Text = "These work anywhere while PivotKey is running (also from the tray).\n" +
                         "Click a box and press the new keys. They must include Ctrl or Alt.\n" +
                         "Backspace clears a shortcut.";
             hint.AutoSize = true;
@@ -479,7 +528,7 @@ namespace DisplayRotator
 
     // Remembers where windows were on a display, per orientation (landscape / portrait), and puts them back.
     // Windows moves and resizes windows when a screen is rotated but never restores them.
-    // Layouts are kept in %LOCALAPPDATA%\DisplayRotator\layouts.txt, so the tray app and --toggle share them.
+    // Layouts are kept in %LOCALAPPDATA%\PivotKey\layouts.txt, so the tray app and --toggle share them.
     static class WindowLayout
     {
         static readonly List<Timer> pending = new List<Timer>();
@@ -500,7 +549,7 @@ namespace DisplayRotator
             get
             {
                 return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    @"DisplayRotator\layouts.txt");
+                    @"PivotKey\layouts.txt");
             }
         }
 
@@ -1258,16 +1307,16 @@ namespace DisplayRotator
             Bullet("Portrait comes out upside down? Tick Portrait is flipped.");
             Bullet("A shortcut does nothing? Another program (often graphics driver software) may use it. Pick a " +
                    "different one in Settings > Keyboard shortcuts.");
-            Bullet("Can't update or delete DisplayRotator.exe (\"file in use\")? It is still running in the tray. " +
+            Bullet("Can't update or delete PivotKey.exe (\"file in use\")? It is still running in the tray. " +
                    "Right-click the tray icon and choose Exit first.");
             EndList();
 
             Heading("8. Command line (advanced)");
             Para("Useful for desktop shortcuts, scripts and Task Scheduler:");
-            Code("DisplayRotator.exe --tray      start hidden in the tray");
-            Code("DisplayRotator.exe --hide      send the running copy to the tray");
-            Code("DisplayRotator.exe --exit      quit the running copy");
-            Code("DisplayRotator.exe --toggle    toggle once, confirm, then exit");
+            Code("PivotKey.exe --tray      start hidden in the tray");
+            Code("PivotKey.exe --hide      send the running copy to the tray");
+            Code("PivotKey.exe --exit      quit the running copy");
+            Code("PivotKey.exe --toggle    toggle once, confirm, then exit");
             Code("  options: --flipped  --timeout N  --display \\\\.\\DISPLAY2");
             Add("", bodyFont, false, 1);
 
@@ -1288,7 +1337,7 @@ namespace DisplayRotator
 
     class MainForm : Form
     {
-        const string RegKey = @"Software\DisplayRotator";
+        const string RegKey = Prefs.Key;
         public const int DefaultTimeout = 15;
         static readonly int[] TimeoutChoices = { 10, 15, 30, 60 };
 
@@ -1899,10 +1948,10 @@ namespace DisplayRotator
 
     static class Program
     {
-        const string MutexName = @"Local\DisplayRotator.SingleInstance";
-        const string ShowEventName = @"Local\DisplayRotator.Show";
-        const string HideEventName = @"Local\DisplayRotator.Hide";
-        const string ExitEventName = @"Local\DisplayRotator.Exit";
+        const string MutexName = @"Local\PivotKey.SingleInstance";
+        const string ShowEventName = @"Local\PivotKey.Show";
+        const string HideEventName = @"Local\PivotKey.Hide";
+        const string ExitEventName = @"Local\PivotKey.Exit";
 
         public enum Command { Show, Hide, Exit }
 
@@ -1957,6 +2006,7 @@ namespace DisplayRotator
         static int Main(string[] args)
         {
             try { Native.SetProcessDPIAware(); } catch { }
+            Prefs.MigrateFromDisplayRotator();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -2013,7 +2063,7 @@ namespace DisplayRotator
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Display Rotator", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ex.Message, "PivotKey", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }

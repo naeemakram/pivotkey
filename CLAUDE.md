@@ -1,4 +1,9 @@
-# Display Rotator
+# PivotKey
+
+Formerly "Display Rotator" (renamed in 1.6.0). `Prefs.MigrateFromDisplayRotator()` runs at startup: it copies
+`HKCU\Software\DisplayRotator` to `HKCU\Software\PivotKey` (if the new key doesn't exist yet), moves the old Run entry and
+`%LOCALAPPDATA%\DisplayRotator\layouts.txt`, then deletes the old registry entries. The PowerShell script's internal
+`DisplayRotator` type name was left as is.
 
 Tools to switch the HDMI monitor between landscape and portrait on this Windows laptop,
 with a countdown that reverts the change unless it is confirmed.
@@ -12,28 +17,28 @@ with a countdown that reverts the change unless it is confirmed.
 - `Toggle-Display2Orientation.ps1` - PowerShell version (works). Options: `-List`, `-Mode Toggle|Portrait|Landscape`,
   `-PortraitRotation 90|270`, `-Timeout <3-120>`, `-DeviceName '\\.\DISPLAY2'`. Asks "type y + Enter" with a countdown.
   Run from a PowerShell console, not ISE (needs `[Console]::KeyAvailable`).
-- `DisplayRotator.cs` - single-file WinForms app (works). Stored as ASCII (see `.gitattributes`).
+- `PivotKey.cs` - single-file WinForms app (works). Stored as ASCII (see `.gitattributes`).
 - `README.md` - user-facing description, screenshot in `Assets\screenshot.png`.
-- `DisplayRotator.ico` - app icon. `Build.bat` embeds it twice: `/win32icon` (Explorer/taskbar) and
-  `/resource:DisplayRotator.ico,DisplayRotator.ico` (loaded by `AppInfo.Icon` for the window icons).
+- `PivotKey.ico` - app icon. `Build.bat` embeds it twice: `/win32icon` (Explorer/taskbar) and
+  `/resource:PivotKey.ico,PivotKey.ico` (loaded by `AppInfo.Icon` for the window icons).
 - `Assets\` - icon source (Gemini JPG), transparent `icon.png`, `make_icon.py` (Pillow) that removes the fake
   checkerboard and rebuilds the `.ico`, and `icon-prompt.md` with the Gemini prompt.
-- `Build.bat` - builds `DisplayRotator.exe` with Windows' built-in
+- `Build.bat` - builds `PivotKey.exe` with Windows' built-in
   `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`. No Visual Studio or .NET SDK needed.
   It ends with `pause`; for automated builds, run the same csc command directly. The exe is git-ignored.
   If the app is running (tray), the exe is locked. Exit it first or build to another `/out:` path.
 
-## DisplayRotator.exe
+## PivotKey.exe
 - UI: display dropdown (defaults to the HDMI screen), "Portrait is flipped (270)" checkbox
-  (saved in `HKCU\Software\DisplayRotator\PortraitFlipped`), Toggle / Landscape / Portrait buttons. Their icons are
+  (saved in `HKCU\Software\PivotKey\PortraitFlipped`), Toggle / Landscape / Portrait buttons. Their icons are
   drawn in code by `ButtonIcons` (sized from the font height, no image files).
 - Menu: **Settings** (portrait flipped, synced with the checkbox; confirmation timeout 10/15/30/60 s, saved in
-  `HKCU\Software\DisplayRotator\TimeoutSeconds`, default 15, `--timeout` overrides it) and **Help > About** (F1).
-- Settings also has **Keyboard shortcuts...**, **Start with Windows** (`HKCU\...\CurrentVersion\Run\DisplayRotator`
+  `HKCU\Software\PivotKey\TimeoutSeconds`, default 15, `--timeout` overrides it) and **Help > About** (F1).
+- Settings also has **Keyboard shortcuts...**, **Start with Windows** (`HKCU\...\CurrentVersion\Run\PivotKey`
   = `"<exe>" --tray`) and **Keep running in the tray when closed** (`KeepInTray`, default on), plus Exit.
 - Tray icon (always shown while running): Toggle / Landscape / Portrait / Open / Exit; double-click opens the window.
 - Taskbar jump list (`JumpListTasks`, COM `ICustomDestinationList`, rebuilt at each start): **Minimize to tray** (`--hide`)
-  and **Exit** (`--exit`). The new process signals the running copy through the `Local\DisplayRotator.Hide` / `.Exit` events.
+  and **Exit** (`--exit`). The new process signals the running copy through the `Local\PivotKey.Hide` / `.Exit` events.
   `--hide` with nothing running starts in the tray; `--exit` with nothing running does nothing. Exit is ignored while a
   confirm countdown is open.
 - Global hotkeys via `RegisterHotKey` on the main window handle (ids 1-4), stored as `Keys` ints in
@@ -41,12 +46,12 @@ with a countdown that reverts the change unless it is confirmed.
   Ctrl+Alt+Down toggle, Up landscape, Right portrait 90, Left portrait 270. They must include Ctrl or Alt.
   Hotkeys are unregistered while the shortcut dialog is open. Hotkeys that another app already holds are reported in a tray balloon
   and in the status line. Hotkey and tray actions also use the confirm/auto-revert dialog.
-- Single instance (`Local\DisplayRotator.SingleInstance` mutex). A second launch signals the
-  `Local\DisplayRotator.Show` event, so the running copy shows its window. `--toggle` runs as a separate process and isn't affected.
+- Single instance (`Local\PivotKey.SingleInstance` mutex). A second launch signals the
+  `Local\PivotKey.Show` event, so the running copy shows its window. `--toggle` runs as a separate process and isn't affected.
   `--tray` starts hidden (`SetVisibleCore` creates the handle so hotkeys still register).
 - **Window layout memory** (`WindowLayout`, setting `RestoreWindows`, default on): `Displays.ChangeWithConfirm`
   (the single path for the window, tray, hotkeys and `--toggle`) captures the top-level windows on the display before rotating.
-  It saves them under `<device>#L` or `#P` in `%LOCALAPPDATA%\DisplayRotator\layouts.txt` (tab-separated: key, hwnd, pid, maximized,
+  It saves them under `<device>#L` or `#P` in `%LOCALAPPDATA%\PivotKey\layouts.txt` (tab-separated: key, hwnd, pid, maximized,
   l, t, r, b). On revert it restores that capture. On keep it restores the saved layout for the new orientation.
   Restores run on timers at 600 and 1500 ms, because Windows rearranges windows asynchronously after a mode change. `--toggle`
   calls `WindowLayout.WaitForPending()` before exiting.
@@ -60,11 +65,11 @@ with a countdown that reverts the change unless it is confirmed.
   **Always open on start** checkbox is ticked (`GuideOnStart`, default off; `--tray` starts don't show it until the window opens).
   A second launch while the app sits in the tray also counts as a start (`MainForm.ShowFromLaunch`). **Keep it in sync when features or settings change.**
   Note that `DrawToBitmap` doesn't render RichTextBox content. To screenshot it, show it on screen and use `CopyFromScreen`.
-- Version: `AppInfo.Version` in `DisplayRotator.cs` is the single source. It feeds the assembly/file version
+- Version: `AppInfo.Version` in `PivotKey.cs` is the single source. It feeds the assembly/file version
   and the About box. Bump it for each release. Author: Naeem Akram Malik (LinkedIn URL in `AppInfo.LinkedIn`, linked from the About box). License: MIT (`LICENSE`).
 - After every change a TopMost confirm dialog counts down. Only **Keep changes** (click or Alt+K) keeps the change.
   Enter, Esc, closing the dialog or the timeout all revert.
-- CLI: `DisplayRotator.exe --toggle [--flipped] [--timeout N] [--display \\.\DISPLAY2]`
+- CLI: `PivotKey.exe --toggle [--flipped] [--timeout N] [--display \\.\DISPLAY2]`
   toggles without the main window (used by the desktop hotkey shortcut).
 
 ## How it works
@@ -94,7 +99,7 @@ with a countdown that reverts the change unless it is confirmed.
 Everything lives in the project root.
 ```bat
 Build.bat
-DisplayRotator.exe
+PivotKey.exe
 ```
 ```powershell
 .\Toggle-Display2Orientation.ps1 -List

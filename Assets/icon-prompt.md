@@ -1,4 +1,4 @@
-# Display Rotator icon
+# PivotKey icon
 
 The app icon was generated with Google Gemini on 2026-11-29 from the prompt below.
 
@@ -8,19 +8,19 @@ The app icon was generated with Google Gemini on 2026-11-29 from the prompt belo
 |---|---|
 | `icon-source-gemini.jpg` | Original Gemini output. It has a painted "transparency" checkerboard, not real transparency. |
 | `icon.png` | 1024x1024 PNG with a real transparent background, cropped and centred. |
-| `../DisplayRotator.ico` | Multi-size Windows icon (16, 24, 32, 48, 64, 128, 256). `build.bat` embeds it in the exe. |
+| `../PivotKey.ico` | Multi-size Windows icon (16, 24, 32, 48, 64, 128, 256). `build.bat` embeds it in the exe. |
 | `make_icon.py` | Removes the checkerboard and builds `icon.png` and the `.ico` (needs Pillow). |
 
 To regenerate after replacing the source image:
 
 ```bat
-python Assets\make_icon.py Assets\icon-source-gemini.jpg Assets\icon.png DisplayRotator.ico preview.png
+python Assets\make_icon.py Assets\icon-source-gemini.jpg Assets\icon.png PivotKey.ico preview.png
 build.bat
 ```
 
 ## Prompt
 
-> Design a flat, modern app icon for a Windows desktop utility called "Display Rotator", which switches a computer monitor between landscape and portrait orientation.
+> Design a flat, modern app icon for a Windows desktop utility called "PivotKey", which switches a computer monitor between landscape and portrait orientation.
 >
 > Subject: a simple computer monitor shown front-on, slightly tilted mid-rotation, with one bold curved arrow wrapping around part of it to suggest a 90-degree turn. The screen area is a single solid colour, with no content, text or reflections.
 >
