@@ -19,6 +19,7 @@ so a wrong mode can never leave you with an unreadable screen.
 - **Safe by design**: every change has to be confirmed, otherwise it reverts automatically (10-60 s, configurable).
 - **Start with Windows** (optional), starting hidden in the tray.
 - **Flipped portrait** support (rotate 270 instead of 90) for monitors that pivot the other way.
+- **Built-in guide**: Help > How to use (F1) explains every feature, and it opens automatically on first start.
 - **No install, no dependencies**: a single small exe that uses the .NET Framework already built into Windows.
 
 ## Keyboard shortcuts

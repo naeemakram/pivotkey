@@ -49,6 +49,10 @@ with a countdown that reverts the change unless it is confirmed.
   DPI-virtualized. Skip minimized, owned, tool, cloaked and untitled windows and our own windows. Check the pid so a
   reused HWND isn't moved. Elevated windows can't be moved (UIPI), which is ignored. Maximized windows are only moved back if they
   landed on another monitor.
+- **How to use guide** (`GuideForm`): Help > How to use... (F1; About no longer has a shortcut) and the tray menu.
+  It's a non-modal RichTextBox built in code (headings and bullets), and it lists the current hotkeys. It opens once automatically
+  the first time the window is shown (`GuideShown` = 1). **Keep it in sync when features or settings change.**
+  Note that `DrawToBitmap` doesn't render RichTextBox content. To screenshot it, show it on screen and use `CopyFromScreen`.
 - Version: `AppInfo.Version` in `DisplayRotator.cs` is the single source. It feeds the assembly/file version
   and the About box. Bump it for each release. Author: Naeem Akram Malik. License: MIT (`LICENSE`).
 - After every change a TopMost confirm dialog counts down. Only **Keep changes** (click or Alt+K) keeps the change.

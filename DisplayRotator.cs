@@ -33,7 +33,7 @@ namespace DisplayRotator
     static class AppInfo
     {
         // Bump this for every release. It feeds the assembly version and the About box.
-        public const string Version = "1.2.0";
+        public const string Version = "1.3.0";
         public const string Name = "Display Rotator";
         public const string Author = "Naeem Akram Malik";
         public const string Copyright = "Copyright (c) 2026 Naeem Akram Malik";
@@ -1033,6 +1033,163 @@ namespace DisplayRotator
         }
     }
 
+    // Help > How to use: a readable overview of every feature. Shown once automatically on first start.
+    class GuideForm : Form
+    {
+        readonly RichTextBox box = new RichTextBox();
+        readonly Font bodyFont, headingFont, titleFont, codeFont;
+
+        public GuideForm(Keys[] hotkeys)
+        {
+            Text = "How to use " + AppInfo.Name;
+            if (AppInfo.Icon != null) Icon = AppInfo.Icon;
+            StartPosition = FormStartPosition.CenterScreen;
+            MinimizeBox = false;
+            AutoScaleMode = AutoScaleMode.Font;
+            Font = SystemFonts.MessageBoxFont;
+            ClientSize = new Size(640, 660);
+            MinimumSize = new Size(420, 360);
+
+            bodyFont = new Font(Font.FontFamily, Font.Size + 0.5f);
+            headingFont = new Font(Font.FontFamily, Font.Size * 1.3f, FontStyle.Bold);
+            titleFont = new Font(Font.FontFamily, Font.Size * 1.7f, FontStyle.Bold);
+            codeFont = new Font(FontFamily.GenericMonospace, Font.Size);
+
+            box.Dock = DockStyle.Fill;
+            box.ReadOnly = true;
+            box.BorderStyle = BorderStyle.None;
+            box.BackColor = SystemColors.Window;
+            box.DetectUrls = false;
+            box.TabStop = false;
+
+            Panel page = new Panel();
+            page.Dock = DockStyle.Fill;
+            page.Padding = new Padding(20, 16, 12, 8);
+            page.BackColor = SystemColors.Window;
+            page.Controls.Add(box);
+
+            Button close = new Button();
+            close.Text = "Close";
+            close.AutoSize = true;
+            close.MinimumSize = new Size(90, 0);
+            close.Click += delegate { Close(); };
+
+            FlowLayoutPanel bottom = new FlowLayoutPanel();
+            bottom.Dock = DockStyle.Bottom;
+            bottom.AutoSize = true;
+            bottom.FlowDirection = FlowDirection.RightToLeft;
+            bottom.Padding = new Padding(8);
+            bottom.Controls.Add(close);
+
+            Controls.Add(page);
+            Controls.Add(bottom);
+            AcceptButton = close;
+            CancelButton = close;
+            ActiveControl = close;
+
+            Build(hotkeys);
+            box.SelectionStart = 0;
+        }
+
+        void Add(string text, Font font, bool bullet, int spaceAfter)
+        {
+            box.SelectionStart = box.TextLength;
+            box.SelectionLength = 0;
+            box.SelectionFont = font;
+            box.SelectionBullet = bullet;
+            box.SelectionIndent = bullet ? 10 : 0;
+            box.SelectionHangingIndent = bullet ? 14 : 0;
+            box.SelectedText = text + "\n" + new string('\n', spaceAfter);
+        }
+
+        void Title(string t) { Add(t, titleFont, false, 1); }
+        void Heading(string t) { Add(t, headingFont, false, 0); }
+        void Para(string t) { Add(t, bodyFont, false, 1); }
+        void Bullet(string t) { Add(t, bodyFont, true, 0); }
+        void EndList() { Add("", bodyFont, false, 0); }
+        void Code(string t) { Add(t, codeFont, false, 0); }
+
+        void Build(Keys[] hotkeys)
+        {
+            Title("How to use " + AppInfo.Name);
+            Para(AppInfo.Name + " turns a screen between landscape (wide) and portrait (tall) with one click or one " +
+                 "key press. Every change has to be confirmed, so you can never get stuck with an unreadable screen.");
+
+            Heading("1. Quick start");
+            Bullet("Pick the screen in the Display list. Your HDMI or external screen is chosen for you.");
+            Bullet("Click Toggle (or Landscape / Portrait).");
+            Bullet("Click Keep changes in the box that appears. If you do nothing, the screen switches back by itself.");
+            EndList();
+
+            Heading("2. Keyboard shortcuts");
+            Para("They work in any program while " + AppInfo.Name + " is running, even when its window is closed:");
+            for (int i = 0; i < Hotkeys.Names.Length; i++)
+                Bullet((hotkeys[i] == Keys.None ? "(not set)" : Hotkeys.Format(hotkeys[i])) + "   -   " + Hotkeys.Names[i]);
+            EndList();
+            Para("Change them in Settings > Keyboard shortcuts. If another program already uses one, you will be told.");
+
+            Heading("3. The safety countdown");
+            Bullet("After every change a box asks: Keep these display settings?");
+            Bullet("Only Keep changes (click it, or press Alt+K) keeps the change.");
+            Bullet("Revert, Enter, Esc, closing the box, or waiting for the countdown all switch back.");
+            Bullet("Set how long the countdown lasts in Settings > Confirmation timeout.");
+            EndList();
+
+            Heading("4. Your windows stay where you put them");
+            Para("Windows moves your windows around when a screen rotates. " + AppInfo.Name + " remembers where they " +
+                 "were in landscape and in portrait, and puts them back when you switch. If a change is reverted, every " +
+                 "window returns exactly where it was.");
+            Bullet("Windows of programs running as administrator can't be moved.");
+            Bullet("Turn this off in Settings > Restore window positions after rotating.");
+            EndList();
+
+            Heading("5. The tray icon");
+            Bullet("Closing the window keeps " + AppInfo.Name + " running in the tray (next to the clock; it may be " +
+                   "hidden under the ^ arrow), so the shortcuts keep working.");
+            Bullet("Right-click the tray icon to rotate, open this guide, open the window, or Exit.");
+            Bullet("Double-click the tray icon to open the window.");
+            Bullet("Want the close button to quit instead? Untick Settings > Keep running in the tray when closed.");
+            EndList();
+
+            Heading("6. Settings menu");
+            Bullet("Portrait is flipped - rotate 270 degrees instead of 90, for monitors that turn the other way.");
+            Bullet("Confirmation timeout - how many seconds the countdown lasts.");
+            Bullet("Keyboard shortcuts - change or clear the shortcuts.");
+            Bullet("Restore window positions after rotating - see section 4.");
+            Bullet("Start with Windows - starts hidden in the tray when you sign in.");
+            Bullet("Keep running in the tray when closed - see section 5.");
+            Bullet("Exit - quits " + AppInfo.Name + " completely.");
+            EndList();
+
+            Heading("7. Troubleshooting");
+            Bullet("Only one screen in the list? Press Win+P and choose Extend. Rotating one screen needs extended mode.");
+            Bullet("Portrait comes out upside down? Tick Portrait is flipped.");
+            Bullet("A shortcut does nothing? Another program (often graphics driver software) may use it. Pick a " +
+                   "different one in Settings > Keyboard shortcuts.");
+            Bullet("Can't update or delete DisplayRotator.exe (\"file in use\")? It is still running in the tray. " +
+                   "Right-click the tray icon and choose Exit first.");
+            EndList();
+
+            Heading("8. Command line (advanced)");
+            Para("Useful for desktop shortcuts, scripts and Task Scheduler:");
+            Code("DisplayRotator.exe --tray      start hidden in the tray");
+            Code("DisplayRotator.exe --toggle    toggle once, confirm, then exit");
+            Code("  options: --flipped  --timeout N  --display \\\\.\\DISPLAY2");
+            Add("", bodyFont, false, 1);
+
+            Para("Version " + AppInfo.Version + "  -  " + AppInfo.Copyright + ". See Help > About for more.");
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                bodyFont.Dispose(); headingFont.Dispose(); titleFont.Dispose(); codeFont.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+
     class MainForm : Form
     {
         const string RegKey = @"Software\DisplayRotator";
@@ -1127,6 +1284,14 @@ namespace DisplayRotator
             Activated += delegate { if (!busy) RefreshDisplays(); };
 
             SetupTray();
+
+            // First time the window is ever shown: open the guide.
+            Shown += delegate
+            {
+                if (Prefs.GetInt("GuideShown", 0) != 0) return;
+                Prefs.SetInt("GuideShown", 1);
+                BeginInvoke(new MethodInvoker(ShowGuide));
+            };
             // Keep the Run entry pointing at this exe if it was moved.
             if (Prefs.StartWithWindows) Prefs.StartWithWindows = true;
         }
@@ -1138,6 +1303,7 @@ namespace DisplayRotator
             m.Items.Add("&Landscape", null, delegate { RunAction(1); });
             m.Items.Add("&Portrait", null, delegate { Apply(PortraitValue(), true); });
             m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("&How to use...", null, delegate { ShowGuide(); });
             ToolStripItem open = m.Items.Add("&Open " + AppInfo.Name, null, delegate { ShowFromTray(); });
             open.Font = new Font(open.Font, FontStyle.Bold);
             m.Items.Add("E&xit", null, delegate { ExitApp(); });
@@ -1147,6 +1313,20 @@ namespace DisplayRotator
             tray.ContextMenuStrip = m;
             tray.DoubleClick += delegate { ShowFromTray(); };
             tray.Visible = true;
+        }
+
+        GuideForm guide;
+
+        // Non-modal, so the guide can stay open next to the app. Only one copy at a time.
+        void ShowGuide()
+        {
+            if (guide == null || guide.IsDisposed)
+            {
+                guide = new GuideForm(hotkeys);
+                guide.Show();
+            }
+            if (guide.WindowState == FormWindowState.Minimized) guide.WindowState = FormWindowState.Normal;
+            guide.Activate();
         }
 
         public void ShowFromTray()
@@ -1332,14 +1512,19 @@ namespace DisplayRotator
             settings.DropDownItems.Add(new ToolStripSeparator());
             settings.DropDownItems.Add(exit);
 
+            ToolStripMenuItem guideItem = new ToolStripMenuItem("&How to use...");
+            guideItem.ShortcutKeys = Keys.F1;
+            guideItem.Click += delegate { ShowGuide(); };
+
             ToolStripMenuItem about = new ToolStripMenuItem("&About " + AppInfo.Name);
-            about.ShortcutKeys = Keys.F1;
             about.Click += delegate
             {
                 using (AboutForm f = new AboutForm()) f.ShowDialog(this);
             };
 
             ToolStripMenuItem help = new ToolStripMenuItem("&Help");
+            help.DropDownItems.Add(guideItem);
+            help.DropDownItems.Add(new ToolStripSeparator());
             help.DropDownItems.Add(about);
 
             MenuStrip menu = new MenuStrip();
