@@ -1,0 +1,6 @@
+# Build output (rebuild with Build.bat)
+*.exe
+*.pdb
+
+# Local Claude Code state
+.claude/
