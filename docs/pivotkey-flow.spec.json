@@ -1,0 +1,1356 @@
+{
+ "title": "How PivotKey works",
+ "short_title": "PivotKey flow",
+ "lead": "PivotKey is a small Windows tray app that turns one monitor between landscape and portrait, asks you to confirm every change before a countdown runs out, and puts your windows back where they were for each monitor setup. This page shows what happens when it runs: who sends what to whom, the rotation with its safety countdown, and the loop that saves and restores window layouts. The charts were made with the flow-chart skill (https://github.com/naeemakram/flow-chart-skill): hover any box or line for the reason behind it, and click it to copy its ID.",
+ "status": "As built for PivotKey 1.7.0 (PivotKey.cs). Generated with https://github.com/naeemakram/flow-chart-skill from docs/pivotkey-flow.spec.json; every source is re-checked against the code when the page is rebuilt.",
+ "sections": [
+  {
+   "heading": "Who talks to whom",
+   "blocks": [
+    {
+     "type": "p",
+     "text": "Everything that rotates a screen goes through one method, `Displays.ChangeWithConfirm`. The window, the tray menu, the global hotkeys and the `--toggle` command line all end up there, so every rotation gets the same countdown and the same window handling."
+    },
+    {
+     "type": "figure",
+     "kind": "graph",
+     "title": "The parts of PivotKey and what they pass to each other",
+     "alt": "Inputs (main window, tray menu, hotkeys, second launch and jump list, the --toggle command) feed the main form, which calls the single rotation path; that path talks to Windows display settings, the confirm countdown and the window layout store; the layout keeper listens to display and power events.",
+     "caption": "Follow the middle column: every input reaches the rotation path, and the rotation path is the only code that changes a display.",
+     "box_w": 230,
+     "gap_x": 150,
+     "gap_y": 60,
+     "legend": {
+      "hub": "The one path every rotation takes",
+      "attention": "Runs on its own, from Windows events",
+      "muted": "Stored on disk or in the registry"
+     },
+     "nodes": [
+      {
+       "key": "win",
+       "at": [
+        0,
+        0
+       ],
+       "title": "Main window",
+       "lines": [
+        "Toggle / Landscape / Portrait buttons"
+       ],
+       "tip": "The visible form. Its buttons pass the selected display and the wanted orientation down to the rotation path; closing it only hides it while the tray icon stays.",
+       "source": "PivotKey.cs#Apply(Hotkeys.Orientations[action], true);",
+       "id": "B1"
+      },
+      {
+       "key": "tray",
+       "at": [
+        1,
+        0
+       ],
+       "title": "Tray menu",
+       "lines": [
+        "Rotate, Restore window layout, Open, Exit"
+       ],
+       "tip": "Always present while PivotKey runs, so the app is usable with the window hidden. Exit is refused while a countdown is open, so a change is never left unconfirmed.",
+       "source": "PivotKey.cs#if (busy) return;",
+       "id": "B2"
+      },
+      {
+       "key": "keys",
+       "at": [
+        2,
+        0
+       ],
+       "title": "Global hotkeys",
+       "lines": [
+        "Ctrl+Alt+arrows, Ctrl+Alt+Home"
+       ],
+       "tip": "Registered with RegisterHotKey on the main window handle (ids 1-5), so they work in any app. If another program already holds a shortcut, a tray balloon says so and the rest still work.",
+       "source": "PivotKey.cs#Hotkeys.Register(Handle, i + 1, hotkeys[i])",
+       "id": "B3"
+      },
+      {
+       "key": "launch",
+       "at": [
+        3,
+        0
+       ],
+       "title": "Second launch, jump list",
+       "lines": [
+        "--hide, --exit"
+       ],
+       "tip": "A second copy does not run: it finds the first through a named mutex and signals a named event (Show, Hide or Exit), then quits.",
+       "source": "PivotKey.cs#Local\\PivotKey.Exit",
+       "id": "B4"
+      },
+      {
+       "key": "main",
+       "at": [
+        1,
+        1
+       ],
+       "span": [
+        2,
+        1
+       ],
+       "title": "MainForm (tray app)",
+       "lines": [
+        "Turns every input into one action"
+       ],
+       "tip": "Owns the tray icon, the hotkey registrations and the window messages. Hotkey action 5 goes to the layout keeper instead of the rotation path, because it moves windows without rotating anything.",
+       "source": "PivotKey.cs#RestoreAction = 4",
+       "id": "B5"
+      },
+      {
+       "key": "cli",
+       "at": [
+        3,
+        1
+       ],
+       "title": "PivotKey.exe --toggle",
+       "lines": [
+        "Separate process, no window"
+       ],
+       "tip": "Used by desktop shortcuts and scripts. It is not stopped by the single-instance check, rotates through the same path, then waits for the pending window restores before it exits.",
+       "source": "PivotKey.cs#WindowLayout.WaitForPending();",
+       "id": "B6"
+      },
+      {
+       "key": "rot",
+       "at": [
+        1,
+        2
+       ],
+       "span": [
+        2,
+        1
+       ],
+       "tone": "hub",
+       "title": "Displays.ChangeWithConfirm",
+       "lines": [
+        "Save layout, rotate, count down, keep or revert"
+       ],
+       "tip": "The single rotation path. It returns at once if the screen is already in the wanted orientation, and it pauses the automatic layout keeper while it works so the two never move windows at the same time.",
+       "source": "PivotKey.cs#if (original == orientation) return true;",
+       "id": "B7"
+      },
+      {
+       "key": "user32",
+       "at": [
+        0,
+        3
+       ],
+       "title": "Windows display settings",
+       "lines": [
+        "EnumDisplaySettings, ChangeDisplaySettingsEx"
+       ],
+       "tip": "PivotKey changes only the orientation and swaps width and height, then writes it to the registry so the setting survives a restart. The countdown exists because a wrong mode can leave a screen unreadable.",
+       "source": "PivotKey.cs#CDS_UPDATEREGISTRY",
+       "id": "B8"
+      },
+      {
+       "key": "confirm",
+       "at": [
+        1,
+        3
+       ],
+       "title": "Confirm countdown",
+       "lines": [
+        "Only Keep changes keeps it"
+       ],
+       "tip": "A TopMost dialog. Enter, Esc, closing it and the timeout all mean revert: the safe answer is the default, so someone who can't read the screen gets it back by doing nothing.",
+       "source": "PivotKey.cs#AcceptButton = revertButton;",
+       "id": "B9"
+      },
+      {
+       "key": "wl",
+       "at": [
+        2,
+        3
+       ],
+       "title": "WindowLayout",
+       "lines": [
+        "Capture, restore, ignore list"
+       ],
+       "tip": "Reads and moves top-level windows while running per-monitor DPI aware, so the sizes are real pixels. It skips minimized, owned, tool, cloaked and untitled windows, its own windows, and programs on the ignore list.",
+       "source": "PivotKey.cs#static bool IsCandidate",
+       "id": "B10"
+      },
+      {
+       "key": "file",
+       "at": [
+        3,
+        3
+       ],
+       "tone": "muted",
+       "title": "layouts.txt",
+       "lines": [
+        "%LOCALAPPDATA%\\PivotKey"
+       ],
+       "tip": "One line per window: the monitor setup key, the screen, the window handle and process id, maximized or not, and the rectangle. A layout is only written when it differs from the last one written.",
+       "source": "PivotKey.cs#@\"PivotKey\\layouts.txt\"",
+       "id": "B11"
+      },
+      {
+       "key": "keeper",
+       "at": [
+        2,
+        4
+       ],
+       "tone": "attention",
+       "title": "LayoutKeeper",
+       "lines": [
+        "Saves calm layouts, restores after changes"
+       ],
+       "tip": "Runs only in the tray app. It polls every 5 seconds to save the layout, and after a display or power event it waits for Windows to settle and then puts windows back.",
+       "source": "PivotKey.cs#const int PollMs = 5000",
+       "id": "B12"
+      },
+      {
+       "key": "events",
+       "at": [
+        3,
+        4
+       ],
+       "tone": "attention",
+       "title": "Windows events",
+       "lines": [
+        "WM_DISPLAYCHANGE, WM_POWERBROADCAST"
+       ],
+       "tip": "Windows sends these to every top-level window when a monitor is plugged in or out, a resolution or rotation changes, or the PC sleeps and wakes. MainForm forwards them to the keeper.",
+       "source": "PivotKey.cs#if (m.Msg == Native.WM_DISPLAYCHANGE) LayoutKeeper.OnDisplayChange();",
+       "id": "B13"
+      },
+      {
+       "key": "prefs",
+       "at": [
+        0,
+        1
+       ],
+       "tone": "muted",
+       "title": "Settings in HKCU\\Software\\PivotKey",
+       "lines": [
+        "Hotkeys, timeout, ignore list, on/off"
+       ],
+       "tip": "Every setting is a registry value under the current user, so nothing needs admin rights. In the Store build Windows keeps this key inside the package, and it is removed with the app.",
+       "source": "PivotKey.cs#IgnoreApps",
+       "id": "B14"
+      }
+     ],
+     "edges": [
+      {
+       "from": "win",
+       "to": "main",
+       "label": "button click",
+       "tip": "The click carries the display picked in the dropdown and the orientation of the button.",
+       "id": "L1"
+      },
+      {
+       "from": "tray",
+       "to": "main",
+       "label": "menu item",
+       "tip": "Tray items call the same handlers as the window buttons, so the window does not need to be open.",
+       "id": "L2"
+      },
+      {
+       "from": "keys",
+       "to": "main",
+       "label": "WM_HOTKEY id 1-5",
+       "tip": "Windows posts the hotkey id to the main window handle; the id picks the action.",
+       "id": "L3"
+      },
+      {
+       "from": "launch",
+       "to": "main",
+       "label": "Show / Hide / Exit event",
+       "tip": "The first copy waits on these named events and acts on the UI thread.",
+       "id": "L4"
+      },
+      {
+       "from": "main",
+       "to": "rot",
+       "label": "display + orientation",
+       "tip": "Rotation actions only; Restore window layout skips this path.",
+       "id": "L5"
+      },
+      {
+       "from": "cli",
+       "to": "rot",
+       "label": "display + orientation",
+       "tip": "The command line uses the same path, so it also gets the countdown and the window restore.",
+       "id": "L6"
+      },
+      {
+       "from": "rot",
+       "to": "user32",
+       "label": "set orientation",
+       "tip": "Called once for the change and once more if the change is reverted.",
+       "id": "L7"
+      },
+      {
+       "from": "rot",
+       "to": "confirm",
+       "label": "show countdown",
+       "tip": "Blocks until the dialog closes; the answer decides keep or revert.",
+       "id": "L8"
+      },
+      {
+       "from": "rot",
+       "to": "wl",
+       "label": "capture before, restore after",
+       "tip": "The capture is taken before Windows rearranges anything, so it is the layout to come back to.",
+       "id": "L9"
+      },
+      {
+       "from": "wl",
+       "to": "file",
+       "label": "by setup key",
+       "tip": "Lines for other monitor setups are kept; lines for windows that have closed are dropped when the file is rewritten.",
+       "id": "L10"
+      },
+      {
+       "from": "events",
+       "to": "keeper",
+       "label": "change, sleep, wake",
+       "tip": "Each event restarts the 2-second settle timer, so a burst of events gives one restore.",
+       "id": "L11"
+      },
+      {
+       "from": "keeper",
+       "to": "wl",
+       "label": "save calm layout, restore saved",
+       "tip": "The keeper never captures or moves windows itself; it decides when, and WindowLayout does the work.",
+       "id": "L12"
+      },
+      {
+       "from": "main",
+       "to": "keeper",
+       "label": "Restore now (Ctrl+Alt+Home)",
+       "dash": true,
+       "tip": "The hotkey, the tray item and the Window layouts dialog all restore the saved layout for the setup that is connected now.",
+       "id": "L13"
+      },
+      {
+       "from": "main",
+       "to": "prefs",
+       "label": "settings",
+       "dash": true,
+       "tip": "Read at start and written when a setting changes; hotkeys are re-registered after the shortcut dialog closes.",
+       "id": "L14"
+      }
+     ],
+     "id": "F1"
+    }
+   ],
+   "id": "S1"
+  },
+  {
+   "heading": "Rotating a screen safely",
+   "blocks": [
+    {
+     "type": "p",
+     "text": "A rotation is a small transaction: remember the windows, change the screen, ask, then either keep the change or undo it, and in both cases put the windows somewhere sensible. The layout is saved per **monitor setup**: which screens are attached, where they sit and how each is turned. Turning a screen makes a different setup, so landscape and portrait each remember their own layout."
+    },
+    {
+     "type": "figure",
+     "kind": "graph",
+     "title": "One rotation, from request to kept or reverted",
+     "alt": "Flow: request, already there check, pause keeper, save layout, change orientation, countdown, then either keep and restore the layout saved for the new setup, or revert and restore the layout from before; finally resume the keeper.",
+     "caption": "The countdown is the only way to keep a change. Both exits restore windows twice, because Windows keeps moving them for a moment after a mode change.",
+     "box_w": 240,
+     "gap_x": 110,
+     "gap_y": 56,
+     "legend": {
+      "attention": "Waits for you",
+      "good": "Change kept",
+      "danger": "Change undone",
+      "muted": "Nothing to do"
+     },
+     "nodes": [
+      {
+       "key": "req",
+       "at": [
+        1,
+        0
+       ],
+       "shape": "terminal",
+       "title": "Rotate to an orientation",
+       "tip": "Comes from a button, a tray item, a hotkey, the flipped-portrait checkbox or --toggle. Toggle works out the target first: landscape becomes portrait (90 or 270) and portrait becomes landscape.",
+       "source": "PivotKey.cs#public static bool ChangeWithConfirm(IWin32Window owner, string deviceName, int orientation, int timeoutSeconds)",
+       "id": "B1"
+      },
+      {
+       "key": "same",
+       "at": [
+        1,
+        1
+       ],
+       "shape": "decision",
+       "title": "Already in that orientation?",
+       "tip": "Pressing Landscape on a landscape screen changes nothing, so there is nothing to confirm.",
+       "source": "PivotKey.cs#if (original == orientation) return true;",
+       "id": "B2"
+      },
+      {
+       "key": "noop",
+       "at": [
+        0,
+        1
+       ],
+       "tone": "muted",
+       "shape": "terminal",
+       "title": "Done, nothing changed",
+       "tip": "Counts as kept, so callers such as the flipped checkbox don't roll back their setting.",
+       "id": "B3"
+      },
+      {
+       "key": "pause",
+       "at": [
+        1,
+        2
+       ],
+       "title": "Pause the layout keeper",
+       "tip": "Rotating sends display-change messages. Without the pause, the keeper would see them, wait 2 seconds and restore an older layout while you are still deciding.",
+       "source": "PivotKey.cs#LayoutKeeper.Suspend();",
+       "id": "B4"
+      },
+      {
+       "key": "save",
+       "at": [
+        1,
+        3
+       ],
+       "title": "Capture every window, save under the current setup",
+       "lines": [
+        "Skipped if window restore is turned off"
+       ],
+       "tip": "Taken before the change, so it is a known good layout. Saving it under the current setup key also refreshes what the keeper has for this setup.",
+       "source": "PivotKey.cs#WindowLayout.Store(SetupKey(), before);",
+       "id": "B5"
+      },
+      {
+       "key": "set",
+       "at": [
+        1,
+        4
+       ],
+       "title": "Change the orientation",
+       "lines": [
+        "Swap width and height"
+       ],
+       "tip": "Sets the new orientation, swaps width and height, and writes it to the registry. Rotating a single screen needs Extend mode (Win+P).",
+       "id": "B6"
+      },
+      {
+       "key": "ask",
+       "at": [
+        1,
+        5
+       ],
+       "shape": "decision",
+       "tone": "attention",
+       "title": "Keep changes clicked before the countdown ends?",
+       "lines": [
+        "10-60 s, default 15"
+       ],
+       "tip": "Only a click on Keep changes, or Alt+K, counts as yes. Enter, Esc, closing the dialog and the timeout all count as no.",
+       "source": "PivotKey.cs#keep = c.ShowDialog(owner) == DialogResult.Yes;",
+       "id": "B7"
+      },
+      {
+       "key": "kept",
+       "at": [
+        0,
+        6
+       ],
+       "tone": "good",
+       "title": "Restore the layout saved for the new setup",
+       "lines": [
+        "at 600 ms and 1500 ms"
+       ],
+       "tip": "If you used this orientation before, your windows go back to where they were then. If not, nothing is saved yet and Windows' own arrangement stays until the keeper saves one.",
+       "source": "PivotKey.cs#WindowLayout.ScheduleRestore(WindowLayout.Load(SetupKey()));",
+       "id": "B8"
+      },
+      {
+       "key": "revert",
+       "at": [
+        2,
+        6
+       ],
+       "tone": "danger",
+       "title": "Set the old orientation, restore the layout from before",
+       "lines": [
+        "at 600 ms and 1500 ms"
+       ],
+       "tip": "Puts back exactly what was there a moment ago. Windows that were closed in between are skipped, and a reused window handle is never moved because the process id must match.",
+       "source": "PivotKey.cs#new int[] { 600, 1500 }",
+       "id": "B9"
+      },
+      {
+       "key": "resume",
+       "at": [
+        1,
+        7
+       ],
+       "title": "Resume the layout keeper",
+       "tip": "Runs whatever happened, in a finally block. The keeper also starts its 10-second quiet period again, so the restored layout is saved only once it has stayed put.",
+       "source": "PivotKey.cs#LayoutKeeper.Resume();",
+       "id": "B10"
+      }
+     ],
+     "edges": [
+      {
+       "from": "req",
+       "to": "same",
+       "tip": "The current orientation is read from Windows, not remembered, so it is always up to date.",
+       "id": "L1"
+      },
+      {
+       "from": "same",
+       "to": "noop",
+       "label": "yes",
+       "tip": "No countdown, no window moves.",
+       "id": "L2"
+      },
+      {
+       "from": "same",
+       "to": "pause",
+       "label": "no",
+       "tip": "A real change: from here on the keeper stands aside.",
+       "id": "L3"
+      },
+      {
+       "from": "pause",
+       "to": "save",
+       "tip": "The capture covers every monitor, not only the one being turned, because Windows can shuffle windows on the others too.",
+       "id": "L4"
+      },
+      {
+       "from": "save",
+       "to": "set",
+       "tip": "Windows starts moving windows as soon as this call returns.",
+       "id": "L5"
+      },
+      {
+       "from": "set",
+       "to": "ask",
+       "tip": "The dialog is TopMost, so it shows above everything on the changed screen.",
+       "id": "L6"
+      },
+      {
+       "from": "ask",
+       "to": "kept",
+       "label": "yes, keep",
+       "tone": "good",
+       "tip": "The new orientation stays and is already saved in the registry.",
+       "id": "L7"
+      },
+      {
+       "from": "ask",
+       "to": "revert",
+       "label": "no, or time ran out",
+       "tone": "danger",
+       "tip": "The safe default: doing nothing gives the old screen back.",
+       "id": "L8"
+      },
+      {
+       "from": "kept",
+       "to": "resume",
+       "merge": "end",
+       "tip": "The restores run on timers, so the keeper resumes before they finish; its quiet period stops it from saving the half-moved layout.",
+       "id": "L9"
+      },
+      {
+       "from": "revert",
+       "to": "resume",
+       "merge": "end",
+       "tip": "Same as the keep path: the keeper resumes and waits out its quiet period.",
+       "id": "L10"
+      }
+     ],
+     "id": "F2"
+    }
+   ],
+   "id": "S2"
+  },
+  {
+   "heading": "Keeping window layouts per monitor setup",
+   "blocks": [
+    {
+     "type": "p",
+     "text": "Windows moves windows around when a monitor is unplugged or plugged in, when a screen turns, and sometimes after sleep, and it rarely puts them back. The layout keeper keeps a recent **calm** layout for each monitor setup and restores it after a change. The hard part is never saving a layout that Windows has just scrambled, so it only saves after things have been still for a while."
+    },
+    {
+     "type": "figure",
+     "kind": "graph",
+     "title": "The keeper's two jobs: save calm layouts, restore after a change",
+     "alt": "Left column: every 5 seconds the keeper checks it is enabled and not paused, checks 10 seconds have passed since the last event, captures, checks the layout has been the same for 3 polls, and saves it if it differs from the last write. Right column: a display or wake event starts a 2-second settle timer, then the saved layout for the current setup is restored, again 1.5 seconds later, and a balloon reports moved windows.",
+     "caption": "The save side (left) and the restore side (right) meet only through the saved file and the event time: every event both triggers a restore and blocks saving for 10 seconds.",
+     "box_w": 230,
+     "gap_x": 130,
+     "gap_y": 52,
+     "legend": {
+      "attention": "Triggered by Windows",
+      "hold": "Waits",
+      "good": "Writes or moves",
+      "muted": "Does nothing this time"
+     },
+     "nodes": [
+      {
+       "key": "tick",
+       "at": [
+        0,
+        0
+       ],
+       "shape": "terminal",
+       "tone": "hold",
+       "title": "Every 5 seconds",
+       "tip": "A WinForms timer on the UI thread. A poll enumerates top-level windows and builds a short string, which costs next to nothing.",
+       "source": "PivotKey.cs#const int PollMs = 5000",
+       "id": "B1"
+      },
+      {
+       "key": "on",
+       "at": [
+        0,
+        1
+       ],
+       "shape": "decision",
+       "title": "Auto restore on, not paused, not asleep?",
+       "tip": "Paused while PivotKey's own rotation runs, and stopped between a suspend message and the wake.",
+       "source": "PivotKey.cs#if (!Enabled || suspended > 0 || sleeping) return;",
+       "id": "B2"
+      },
+      {
+       "key": "quiet",
+       "at": [
+        0,
+        2
+       ],
+       "shape": "decision",
+       "title": "10 s since the last display or power event?",
+       "tip": "Windows keeps moving windows for a few seconds after a change. Waiting out this period is what keeps a scrambled layout from being saved over a good one.",
+       "source": "PivotKey.cs#QuietMs = 10000",
+       "id": "B3"
+      },
+      {
+       "key": "cap",
+       "at": [
+        0,
+        3
+       ],
+       "title": "Read the setup key, capture all windows",
+       "tip": "The setup key lists each attached monitor's id, position, size and orientation, so the same screens arranged differently count as a different setup. No WMI is used, so this is cheap.",
+       "source": "PivotKey.cs#public static string SetupKey()",
+       "id": "B4"
+      },
+      {
+       "key": "stable",
+       "at": [
+        0,
+        4
+       ],
+       "shape": "decision",
+       "title": "Same setup and same layout for 3 polls in a row?",
+       "tip": "About 15 seconds of stillness. While you are dragging a window the layout changes every poll and nothing is saved.",
+       "source": "PivotKey.cs#StableTicks = 3",
+       "id": "B5"
+      },
+      {
+       "key": "write",
+       "at": [
+        0,
+        5
+       ],
+       "tone": "good",
+       "title": "Save it for this setup",
+       "lines": [
+        "only if it differs from the last write"
+       ],
+       "tip": "An unchanged desktop is never rewritten, so the file is not touched every 5 seconds. An empty desktop is not saved either, so a moment with no windows can't wipe a good layout.",
+       "source": "PivotKey.cs#if (stableCount >= StableTicks && full != lastWritten && list.Count > 0)",
+       "id": "B6"
+      },
+      {
+       "key": "skip",
+       "at": [
+        1,
+        2
+       ],
+       "tone": "muted",
+       "shape": "terminal",
+       "title": "Wait for the next poll",
+       "tip": "Every 'no' ends this poll quietly; the next one starts from the top.",
+       "id": "B7"
+      },
+      {
+       "key": "ev",
+       "at": [
+        2,
+        0
+       ],
+       "shape": "terminal",
+       "tone": "attention",
+       "title": "Display changed or PC woke up",
+       "tip": "WM_DISPLAYCHANGE, or WM_POWERBROADCAST with resume. A suspend message only marks the keeper as asleep and cancels a pending restore.",
+       "source": "PivotKey.cs#else if (ev == Native.PBT_APMRESUMEAUTOMATIC || ev == Native.PBT_APMRESUMESUSPEND) LayoutKeeper.OnResume();",
+       "id": "B8"
+      },
+      {
+       "key": "mark",
+       "at": [
+        2,
+        1
+       ],
+       "title": "Note the event time, (re)start the 2 s settle timer",
+       "lines": [
+        "ignored while PivotKey is rotating"
+       ],
+       "tip": "Plugging a monitor in sends several messages; each one restarts the timer, so the restore runs once, 2 seconds after the last.",
+       "source": "PivotKey.cs#SettleMs = 2000",
+       "id": "B9"
+      },
+      {
+       "key": "has",
+       "at": [
+        2,
+        2
+       ],
+       "shape": "decision",
+       "title": "A layout saved for the setup connected now?",
+       "tip": "The setup key is read again after settling, so it describes the screens that are really attached now.",
+       "source": "PivotKey.cs#if (saved.Count == 0) return -1;",
+       "id": "B10"
+      },
+      {
+       "key": "none",
+       "at": [
+        3,
+        2
+       ],
+       "tone": "muted",
+       "shape": "terminal",
+       "title": "Leave the windows as Windows put them",
+       "tip": "First time with this setup. The keeper saves a layout once things are calm, so next time there is one.",
+       "id": "B11"
+      },
+      {
+       "key": "move",
+       "at": [
+        2,
+        3
+       ],
+       "tone": "good",
+       "title": "Move windows back, again 1.5 s later",
+       "tip": "Only windows that are still open, with the same handle and process id, not minimized and not on the ignore list. Maximized windows are moved only if they ended up on another screen.",
+       "source": "PivotKey.cs#SecondPassMs = 1500",
+       "id": "B12"
+      },
+      {
+       "key": "moved",
+       "at": [
+        2,
+        4
+       ],
+       "shape": "decision",
+       "title": "Any window moved?",
+       "tip": "Counted over both passes; a window moved twice counts once.",
+       "id": "B13"
+      },
+      {
+       "key": "balloon",
+       "at": [
+        2,
+        5
+       ],
+       "title": "Tray balloon: Restored N windows",
+       "tip": "Tells you why your windows jumped. Nothing is shown when everything was already in place, so a wake that Windows handled well stays silent.",
+       "source": "PivotKey.cs#\" for this monitor setup.\", ToolTipIcon.Info);",
+       "id": "B14"
+      },
+      {
+       "key": "silent",
+       "at": [
+        3,
+        5
+       ],
+       "tone": "muted",
+       "shape": "terminal",
+       "title": "Stay silent",
+       "tip": "On this laptop Windows already handles most wakes, so this is the usual outcome after sleep.",
+       "id": "B15"
+      }
+     ],
+     "edges": [
+      {
+       "from": "tick",
+       "to": "on",
+       "tip": "Every poll starts with the cheapest checks.",
+       "id": "L1"
+      },
+      {
+       "from": "on",
+       "to": "quiet",
+       "label": "yes",
+       "tip": "The keeper is allowed to look.",
+       "id": "L2"
+      },
+      {
+       "from": "on",
+       "to": "skip",
+       "label": "no",
+       "merge": "skip",
+       "tip": "Turned off in Settings, paused by a rotation, or the PC is going to sleep.",
+       "id": "L3"
+      },
+      {
+       "from": "quiet",
+       "to": "cap",
+       "label": "yes",
+       "tip": "Windows has had time to settle.",
+       "id": "L4"
+      },
+      {
+       "from": "quiet",
+       "to": "skip",
+       "label": "no",
+       "merge": "skip",
+       "tip": "Too soon after an event; the layout may still be moving.",
+       "id": "L5"
+      },
+      {
+       "from": "cap",
+       "to": "stable",
+       "tip": "The capture is compared as a sorted signature, so window order doesn't matter.",
+       "id": "L6"
+      },
+      {
+       "from": "stable",
+       "to": "write",
+       "label": "yes",
+       "tip": "Calm long enough to trust.",
+       "id": "L7"
+      },
+      {
+       "from": "stable",
+       "to": "skip",
+       "label": "no",
+       "merge": "skip",
+       "tip": "Something moved since the last poll; the count starts again at 1.",
+       "id": "L8",
+       "from_side": "right",
+       "to_side": "bottom"
+      },
+      {
+       "from": "ev",
+       "to": "mark",
+       "tip": "Also resets the stable count, so nothing is saved until 10 s of quiet and 3 calm polls have passed.",
+       "id": "L9"
+      },
+      {
+       "from": "mark",
+       "to": "has",
+       "label": "after 2 s with no new event",
+       "tip": "The settle timer fires once.",
+       "id": "L10"
+      },
+      {
+       "from": "has",
+       "to": "move",
+       "label": "yes",
+       "tip": "Restore what was last saved for exactly these screens.",
+       "id": "L11"
+      },
+      {
+       "from": "has",
+       "to": "none",
+       "label": "no",
+       "tip": "Nothing to restore.",
+       "id": "L12"
+      },
+      {
+       "from": "move",
+       "to": "moved",
+       "tip": "The keeper marks this as an event too, so the restored layout must settle before it is saved.",
+       "id": "L13"
+      },
+      {
+       "from": "moved",
+       "to": "balloon",
+       "label": "yes",
+       "tip": "Some windows were out of place.",
+       "id": "L14"
+      },
+      {
+       "from": "moved",
+       "to": "silent",
+       "label": "no",
+       "tip": "Everything was already where it was saved.",
+       "id": "L15"
+      }
+     ],
+     "id": "F3"
+    },
+    {
+     "type": "figure",
+     "kind": "sequence",
+     "title": "Worked example: unplugging and replugging a monitor",
+     "alt": "Sequence between you, Windows, the layout keeper and layouts.txt: windows saved while calm, monitor unplugged, Windows moves windows, keeper finds no saved layout for laptop-only and leaves them, monitor plugged back, keeper restores the two-screen layout and shows a balloon.",
+     "caption": "Each monitor setup has its own saved layout, so replugging brings back the two-screen arrangement even though the laptop-only one was in use in between.",
+     "participants": [
+      {
+       "key": "you",
+       "title": "You",
+       "tip": "Working with an editor and a browser on the external monitor, and chat on the laptop screen.",
+       "id": "B1"
+      },
+      {
+       "key": "os",
+       "title": "Windows",
+       "tip": "Sends display-change messages and moves windows off screens that disappear.",
+       "id": "B2"
+      },
+      {
+       "key": "keep",
+       "title": "LayoutKeeper",
+       "tone": "hub",
+       "tip": "Running in the tray; auto restore is on.",
+       "id": "B3"
+      },
+      {
+       "key": "disk",
+       "title": "layouts.txt",
+       "tone": "muted",
+       "tip": "Holds one saved layout per monitor setup.",
+       "id": "B4"
+      }
+     ],
+     "steps": [
+      {
+       "at": "you",
+       "text": "Windows have stayed put for over 15 s",
+       "tip": "Three polls in a row see the same layout, and no event happened in the last 10 seconds.",
+       "id": "N1"
+      },
+      {
+       "from": "keep",
+       "to": "disk",
+       "label": "save layout for laptop + monitor",
+       "tip": "Saved under a key that lists both screens, their positions and orientations.",
+       "id": "L1"
+      },
+      {
+       "from": "you",
+       "to": "os",
+       "label": "unplug the monitor",
+       "tip": "No warning reaches any app before the screen goes away, which is why the keeper saves ahead of time rather than at the moment of the change.",
+       "id": "L2"
+      },
+      {
+       "from": "os",
+       "to": "keep",
+       "label": "WM_DISPLAYCHANGE",
+       "tone": "attention",
+       "tip": "Windows has already moved the monitor's windows onto the laptop screen.",
+       "id": "L3"
+      },
+      {
+       "at": "keep",
+       "text": "2 s settle, then look up laptop-only",
+       "tip": "The setup key now lists only the laptop panel.",
+       "id": "N2"
+      },
+      {
+       "from": "keep",
+       "to": "disk",
+       "label": "load laptop-only layout",
+       "tip": "If you have never used the laptop alone with these windows, nothing is saved for it.",
+       "id": "L4"
+      },
+      {
+       "at": "keep",
+       "text": "Nothing saved: windows left as Windows placed them",
+       "tip": "After about 15 calm seconds the keeper saves this laptop-only layout too.",
+       "id": "N3"
+      },
+      {
+       "from": "you",
+       "to": "os",
+       "label": "plug the monitor back in",
+       "tip": "In testing on the author's laptop, windows came back slightly off without PivotKey running.",
+       "id": "L5"
+      },
+      {
+       "from": "os",
+       "to": "keep",
+       "label": "WM_DISPLAYCHANGE (several)",
+       "tone": "attention",
+       "tip": "Each message restarts the 2-second settle timer.",
+       "id": "L6"
+      },
+      {
+       "from": "keep",
+       "to": "disk",
+       "label": "load laptop + monitor layout",
+       "tip": "The same key as the first save, so the two-screen layout is found.",
+       "id": "L7"
+      },
+      {
+       "from": "keep",
+       "to": "os",
+       "label": "move windows back (twice)",
+       "tone": "good",
+       "tip": "A second pass 1.5 s later catches windows that Windows moved late.",
+       "id": "L8"
+      },
+      {
+       "from": "keep",
+       "to": "you",
+       "label": "balloon: Restored 2 windows for this monitor setup",
+       "tip": "The example count is invented; it is the number of windows that were out of place.",
+       "id": "L9"
+      }
+     ],
+     "id": "F4"
+    }
+   ],
+   "id": "S3"
+  },
+  {
+   "heading": "Two builds: GitHub exe and Microsoft Store",
+   "blocks": [
+    {
+     "type": "p",
+     "text": "The same `PivotKey.cs` builds both. At run time `Package.IsPackaged` asks Windows whether the process has a package identity, and only a few things differ."
+    },
+    {
+     "type": "figure",
+     "kind": "venn",
+     "title": "What differs between the two builds",
+     "alt": "Two sets, the GitHub exe and the Store package, with their shared features in the overlap.",
+     "caption": "Almost everything is shared; the differences are about starting with Windows, signing and where Windows keeps the settings.",
+     "sets": [
+      {
+       "key": "exe",
+       "title": "GitHub exe",
+       "tip": "PivotKey.exe from the Releases page or built with Build.bat; runs from any folder.",
+       "id": "V1"
+      },
+      {
+       "key": "store",
+       "title": "Store package (MSIX)",
+       "tone": "hub",
+       "tip": "Built with Package.bat and signed by the Store on upload.",
+       "id": "V2"
+      }
+     ],
+     "regions": [
+      {
+       "in": [
+        "exe"
+       ],
+       "tip": "Only when the exe runs unpackaged.",
+       "items": [
+        {
+         "text": "Start with Windows = HKCU Run key",
+         "tip": "The value is the exe path plus --tray, so moving the exe breaks it until the setting is ticked again.",
+         "source": "PivotKey.cs#CurrentVersion\\Run",
+         "id": "i1"
+        },
+        {
+         "text": "Unsigned: SmartScreen warning on first run",
+         "tip": "There is no code-signing certificate, so Windows asks once: More info > Run anyway.",
+         "id": "i2"
+        }
+       ],
+       "id": "A1"
+      },
+      {
+       "in": [
+        "store"
+       ],
+       "tip": "Only inside the MSIX package.",
+       "items": [
+        {
+         "text": "Start with Windows = StartupTask",
+         "tip": "The Run key is virtualized inside a package, so the Store build uses the WinRT StartupTask declared in the manifest, off by default.",
+         "source": "PivotKey.cs#const string TaskId = \"PivotKeyStartup\";",
+         "id": "i1"
+        },
+        {
+         "text": "PivotKey.exe alias on the PATH",
+         "tip": "Lets shortcuts and scripts run PivotKey.exe --toggle without knowing the WindowsApps folder.",
+         "source": "Packaging/AppxManifest.xml#<desktop:ExecutionAlias Alias=\"PivotKey.exe\" />",
+         "id": "i2"
+        },
+        {
+         "text": "Settings and layouts.txt kept inside the package",
+         "tip": "Windows redirects the registry key and the app data folder; uninstalling removes them.",
+         "id": "i3"
+        },
+        {
+         "text": "Signed and updated by the Store",
+         "tip": "Package.bat store makes the unsigned upload; a local test build is signed with a self-signed certificate.",
+         "source": "Packaging/Package.ps1#if (-not $Store) {",
+         "id": "i4"
+        }
+       ],
+       "id": "A2"
+      },
+      {
+       "in": [
+        "exe",
+        "store"
+       ],
+       "tip": "The same code runs in both.",
+       "items": [
+        {
+         "text": "Rotation with the confirm countdown",
+         "tip": "Same single path, same default of 15 seconds.",
+         "source": "PivotKey.cs#DefaultTimeout = 15;",
+         "id": "i1"
+        },
+        {
+         "text": "Global hotkeys and tray icon",
+         "tip": "Registered the same way in both builds.",
+         "id": "i2"
+        },
+        {
+         "text": "Window layouts per monitor setup",
+         "tip": "The keeper, the ignore list and Restore window layout.",
+         "id": "i3"
+        },
+        {
+         "text": "Jump list, single instance, --toggle",
+         "tip": "The named mutex and events are per user session, so they work the same inside a package.",
+         "source": "PivotKey.cs#Local\\PivotKey.Show",
+         "id": "i4"
+        }
+       ],
+       "id": "A3"
+      }
+     ],
+     "id": "F5"
+    }
+   ],
+   "id": "S4"
+  },
+  {
+   "heading": "Lookups",
+   "blocks": [
+    {
+     "type": "table",
+     "title": "Timers and limits",
+     "headers": [
+      "Timer",
+      "Value",
+      "Why"
+     ],
+     "rows": [
+      {
+       "cells": [
+        "Confirm countdown",
+        "15 s default; 10, 15, 30 or 60 in Settings",
+        "Long enough to look at the screen, short enough that an unreadable screen comes back on its own."
+       ],
+       "source": "PivotKey.cs#TimeoutChoices = { 10, 15, 30, 60 };",
+       "id": "R1"
+      },
+      {
+       "cells": [
+        "--timeout on the command line",
+        "3 to 120 s",
+        "Out-of-range values are clamped rather than rejected."
+       ],
+       "source": "PivotKey.cs#Math.Max(3, Math.Min(120, t))",
+       "id": "R2"
+      },
+      {
+       "cells": [
+        "Restores after a rotation",
+        "600 ms and 1500 ms",
+        "Windows rearranges windows asynchronously after a mode change; the second pass catches late moves."
+       ],
+       "source": "PivotKey.cs#new int[] { 600, 1500 }",
+       "id": "R3"
+      },
+      {
+       "cells": [
+        "Keeper poll",
+        "5 s",
+        "Cheap enough to run all day in the tray."
+       ],
+       "source": "PivotKey.cs#const int PollMs = 5000",
+       "id": "R4"
+      },
+      {
+       "cells": [
+        "Calm polls before saving",
+        "3 (about 15 s)",
+        "A layout must stay the same this long to be trusted."
+       ],
+       "source": "PivotKey.cs#StableTicks = 3",
+       "id": "R5"
+      },
+      {
+       "cells": [
+        "Quiet period after an event",
+        "10 s",
+        "No layout is saved this soon after a display or power event."
+       ],
+       "source": "PivotKey.cs#QuietMs = 10000",
+       "id": "R6"
+      },
+      {
+       "cells": [
+        "Settle before restoring",
+        "2 s after the last event",
+        "A burst of display messages gives one restore."
+       ],
+       "source": "PivotKey.cs#SettleMs = 2000",
+       "id": "R7"
+      },
+      {
+       "cells": [
+        "Second restore pass",
+        "1.5 s later",
+        "Same reason as the rotation restores."
+       ],
+       "source": "PivotKey.cs#SecondPassMs = 1500",
+       "id": "R8"
+      }
+     ],
+     "id": "T1"
+    },
+    {
+     "type": "table",
+     "title": "When X happens during Y",
+     "headers": [
+      "Situation",
+      "What PivotKey does"
+     ],
+     "rows": [
+      {
+       "cells": [
+        "A display event arrives while a rotation countdown is open",
+        "The keeper is paused, so it ignores the event; the rotation path handles the windows."
+       ],
+       "source": "PivotKey.cs#if (suspended > 0 || settle == null) return;",
+       "id": "R1"
+      },
+      {
+       "cells": [
+        "Exit (tray, jump list or --exit) while a countdown is open",
+        "Ignored, so a change is never left unconfirmed."
+       ],
+       "source": "PivotKey.cs#if (busy) return;",
+       "id": "R2"
+      },
+      {
+       "cells": [
+        "You move a window yourself, with no display event",
+        "Nothing is undone. After about 15 calm seconds the new position becomes the saved layout."
+       ],
+       "id": "R3"
+      },
+      {
+       "cells": [
+        "Ctrl+Alt+Home with nothing saved for this setup",
+        "A balloon says no layout is saved yet and that calm windows are saved automatically."
+       ],
+       "source": "PivotKey.cs#\"No window layout is saved for this monitor setup yet.",
+       "id": "R4"
+      },
+      {
+       "cells": [
+        "Flipped-portrait checkbox changed while the screen is in portrait",
+        "Asks first (default No = only save the setting); Yes rotates to the other portrait with the countdown, and a revert unticks the box again."
+       ],
+       "source": "PivotKey.cs#ApplyFlippedNow",
+       "id": "R5"
+      },
+      {
+       "cells": [
+        "--toggle while the tray app is running",
+        "Runs as its own process through the same rotation path, so the tray app's keeper is not paused. 2 s after the change it restores the layout saved for the new setup, which is what keeping would do anyway; on a revert both restore the layout from before. (Read from the code, not tested.)"
+       ],
+       "id": "R6"
+      }
+     ],
+     "id": "T2"
+    },
+    {
+     "type": "table",
+     "title": "What can go wrong",
+     "headers": [
+      "Failure",
+      "Result"
+     ],
+     "rows": [
+      {
+       "cells": [
+        "A window belongs to an elevated (admin) program",
+        "Windows refuses to let PivotKey move it (UIPI); it is skipped and the others still move."
+       ],
+       "id": "R1"
+      },
+      {
+       "cells": [
+        "A saved window was closed, or its handle was reused by another program",
+        "Skipped: the window must still exist and belong to the same process id."
+       ],
+       "source": "PivotKey.cs#if (pid != r.Pid || Native.IsIconic(r.Hwnd)) continue;",
+       "id": "R2"
+      },
+      {
+       "cells": [
+        "Another program already holds a hotkey",
+        "A tray balloon and the status line name it; the other hotkeys still work."
+       ],
+       "source": "PivotKey.cs#\" already used by another program. Change it in Settings > Keyboard shortcuts.\",",
+       "id": "R3"
+      },
+      {
+       "cells": [
+        "Displays are in Duplicate mode",
+        "Windows reports one display, so a single screen can't be turned; switch to Extend (Win+P)."
+       ],
+       "id": "R4"
+      },
+      {
+       "cells": [
+        "A program was closed and reopened",
+        "Its new window has a new handle, so it is not moved: only windows that stayed open are restored."
+       ],
+       "id": "R5"
+      }
+     ],
+     "id": "T3"
+    }
+   ],
+   "id": "S5"
+  }
+ ],
+ "_id_counters": {
+  "S": 5,
+  "F": 5,
+  "T": 3,
+  "F1.B": 14,
+  "F1.L": 14,
+  "F2.B": 10,
+  "F2.L": 10,
+  "F3.B": 15,
+  "F3.L": 15,
+  "F4.B": 4,
+  "F4.N": 3,
+  "F4.L": 9,
+  "F5.V": 2,
+  "F5.A": 3,
+  "F5.A1.i": 2,
+  "F5.A2.i": 4,
+  "F5.A3.i": 4,
+  "T1.R": 8,
+  "T2.R": 6,
+  "T3.R": 5
+ }
+}
