@@ -36,7 +36,7 @@ namespace PivotKey
     static class AppInfo
     {
         // Bump this for every release. It feeds the assembly version and the About box.
-        public const string Version = "1.6.0";
+        public const string Version = "1.6.1";
         public const string Name = "PivotKey";
         public const string Author = "Naeem Akram Malik";
         public const string Copyright = "Copyright (c) 2026 Naeem Akram Malik";
@@ -261,11 +261,20 @@ namespace PivotKey
             set { SetInt("KeepInTray", value ? 1 : 0); }
         }
 
-        // A value under HKCU\...\Run that starts the app hidden in the tray at sign-in.
+        // Why the last StartWithWindows = true didn't take effect (packaged build only), or null.
+        public static string StartupProblem;
+
+        // Unpackaged (GitHub) build: a value under HKCU\...\Run that starts the app hidden in the tray at sign-in.
+        // MSIX (Store) build: the Run key is virtualized there, so it uses the package's StartupTask instead.
         public static bool StartWithWindows
         {
             get
             {
+                if (Package.IsPackaged)
+                {
+                    try { return StartupTaskHelper.IsEnabled(); }
+                    catch { return false; }
+                }
                 try
                 {
                     using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
@@ -275,6 +284,13 @@ namespace PivotKey
             }
             set
             {
+                StartupProblem = null;
+                if (Package.IsPackaged)
+                {
+                    try { StartupProblem = StartupTaskHelper.SetEnabled(value); }
+                    catch (Exception ex) { StartupProblem = ex.Message; }
+                    return;
+                }
                 try
                 {
                     using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
@@ -285,6 +301,101 @@ namespace PivotKey
                 }
                 catch { }
             }
+        }
+    }
+
+    // Is this process running from an MSIX package (Microsoft Store build)?
+    static class Package
+    {
+        const int APPMODEL_ERROR_NO_PACKAGE = 15700;
+        static int state = -1;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetCurrentPackageFullName(ref int length, System.Text.StringBuilder name);
+
+        public static bool IsPackaged
+        {
+            get
+            {
+                if (state < 0)
+                {
+                    try
+                    {
+                        int length = 0;
+                        state = GetCurrentPackageFullName(ref length, null) == APPMODEL_ERROR_NO_PACKAGE ? 0 : 1;
+                    }
+                    catch { state = 0; }   // Before Windows 8 the function doesn't exist.
+                }
+                return state == 1;
+            }
+        }
+    }
+
+    // The desktop:StartupTask declared in AppxManifest.xml (packaged build only). Uses WinRT, so it must only be
+    // called when Package.IsPackaged is true; the methods are kept out of line so nothing loads WinRT otherwise.
+    static class StartupTaskHelper
+    {
+        const string TaskId = "PivotKeyStartup";
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static global::Windows.ApplicationModel.StartupTask Get()
+        {
+            return Wait(global::Windows.ApplicationModel.StartupTask.GetAsync(TaskId));
+        }
+
+        // Block until a WinRT async operation finishes. (AsTask() would need the SDK's union Windows.winmd,
+        // which the built-in csc doesn't have; the split System32\WinMetadata files are enough for this.)
+        static T Wait<T>(global::Windows.Foundation.IAsyncOperation<T> op)
+        {
+            using (System.Threading.ManualResetEvent done = new System.Threading.ManualResetEvent(false))
+            {
+                op.Completed = delegate { done.Set(); };
+                if (!done.WaitOne(10000)) throw new TimeoutException("Windows didn't answer the startup task request.");
+                return op.GetResults();
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static bool IsEnabled()
+        {
+            global::Windows.ApplicationModel.StartupTaskState s = Get().State;
+            return s == global::Windows.ApplicationModel.StartupTaskState.Enabled
+                || s == global::Windows.ApplicationModel.StartupTaskState.EnabledByPolicy;
+        }
+
+        // Returns null on success, otherwise a message for the user.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static string SetEnabled(bool on)
+        {
+            global::Windows.ApplicationModel.StartupTask task = Get();
+            if (!on)
+            {
+                task.Disable();
+                return null;
+            }
+            global::Windows.ApplicationModel.StartupTaskState s = Wait(task.RequestEnableAsync());
+            switch (s)
+            {
+                case global::Windows.ApplicationModel.StartupTaskState.Enabled:
+                case global::Windows.ApplicationModel.StartupTaskState.EnabledByPolicy:
+                    return null;
+                case global::Windows.ApplicationModel.StartupTaskState.DisabledByUser:
+                    return "Starting PivotKey with Windows was turned off in Settings > Apps > Startup (or Task Manager). " +
+                           "Turn it back on there.";
+                case global::Windows.ApplicationModel.StartupTaskState.DisabledByPolicy:
+                    return "Starting PivotKey with Windows is blocked by a policy on this PC.";
+                default:
+                    return "Windows didn't allow PivotKey to start with Windows.";
+            }
+        }
+
+        // True when Windows started the app through the startup task (at sign-in).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static bool LaunchedAtStartup()
+        {
+            global::Windows.ApplicationModel.Activation.IActivatedEventArgs a =
+                global::Windows.ApplicationModel.AppInstance.GetActivatedEventArgs();
+            return a != null && a.Kind == global::Windows.ApplicationModel.Activation.ActivationKind.StartupTask;
         }
     }
 
@@ -874,10 +985,11 @@ namespace PivotKey
         }
 
         // Applies the change, asks for confirmation, reverts if not confirmed.
-        public static void ChangeWithConfirm(IWin32Window owner, string deviceName, int orientation, int timeoutSeconds)
+        // Returns false only when the change was made and then reverted.
+        public static bool ChangeWithConfirm(IWin32Window owner, string deviceName, int orientation, int timeoutSeconds)
         {
             int original = CurrentOrientation(deviceName);
-            if (original == orientation) return;
+            if (original == orientation) return true;
 
             // Remember the current layout before Windows rearranges it.
             bool remember = WindowLayout.Enabled;
@@ -908,6 +1020,7 @@ namespace PivotKey
                 // Put back the layout last used in this orientation, if there is one.
                 WindowLayout.ScheduleRestore(WindowLayout.Load(WindowLayout.Key(deviceName, orientation)));
             }
+            return keep;
         }
     }
 
@@ -1304,7 +1417,8 @@ namespace PivotKey
 
             Heading("7. Troubleshooting");
             Bullet("Only one screen in the list? Press Win+P and choose Extend. Rotating one screen needs extended mode.");
-            Bullet("Portrait comes out upside down? Tick Portrait is flipped.");
+            Bullet("Portrait comes out upside down? Tick Portrait is flipped. If the screen is already in portrait, " +
+                   "PivotKey asks whether to turn it over now (and then whether to keep it), or only save the setting.");
             Bullet("A shortcut does nothing? Another program (often graphics driver software) may use it. Pick a " +
                    "different one in Settings > Keyboard shortcuts.");
             Bullet("Can't update or delete PivotKey.exe (\"file in use\")? It is still running in the tray. " +
@@ -1384,6 +1498,9 @@ namespace PivotKey
             {
                 flippedMenu.Checked = flippedBox.Checked;
                 SaveFlipped(flippedBox.Checked);
+                // Already in portrait: switch between 90 and 270 now (with the usual confirm countdown).
+                // After the click has finished, so the checkbox and menu show the new state first.
+                if (!syncingFlipped) BeginInvoke(new MethodInvoker(ApplyFlippedNow));
             };
 
             Button toggleButton = MakeButton("&Toggle", ButtonIcons.Kind.Toggle, delegate { Apply(-1, false); });
@@ -1438,8 +1555,8 @@ namespace PivotKey
                 Prefs.SetInt("GuideShown", 1);
                 BeginInvoke(new MethodInvoker(ShowGuide));
             };
-            // Keep the Run entry pointing at this exe if it was moved.
-            if (Prefs.StartWithWindows) Prefs.StartWithWindows = true;
+            // Keep the Run entry pointing at this exe if it was moved (the packaged startup task needs no refresh).
+            if (!Package.IsPackaged && Prefs.StartWithWindows) Prefs.StartWithWindows = true;
         }
 
         void SetupTray()
@@ -1651,7 +1768,18 @@ namespace PivotKey
             ToolStripMenuItem startup = new ToolStripMenuItem("Start with &Windows");
             startup.CheckOnClick = true;
             startup.Checked = Prefs.StartWithWindows;
-            startup.CheckedChanged += delegate { Prefs.StartWithWindows = startup.Checked; };
+            bool syncingStartup = false;
+            startup.CheckedChanged += delegate
+            {
+                if (syncingStartup) return;
+                Prefs.StartWithWindows = startup.Checked;
+                string problem = Prefs.StartupProblem;
+                syncingStartup = true;
+                startup.Checked = Prefs.StartWithWindows;
+                syncingStartup = false;
+                if (problem != null)
+                    MessageBox.Show(this, problem, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
 
             ToolStripMenuItem keepInTray = new ToolStripMenuItem("Keep running in the tray when &closed");
             keepInTray.CheckOnClick = true;
@@ -1728,6 +1856,39 @@ namespace PivotKey
 
         int PortraitValue() { return flippedBox.Checked ? 3 : 1; }
 
+        bool syncingFlipped;
+
+        // Called when "Portrait is flipped" changes. If the selected screen is in portrait, rotate it to the other
+        // portrait now. If that is reverted, untick/tick the box again so it matches the screen.
+        void ApplyFlippedNow()
+        {
+            if (busy) return;
+            DisplayInfo d = displayBox.SelectedItem as DisplayInfo;
+            if (d == null) return;
+            int current;
+            try { current = Displays.CurrentOrientation(d.DeviceName); }
+            catch { return; }
+            if (current % 2 != 1 || current == PortraitValue()) return;
+
+            // Ask first. No = only the setting changes; it is used the next time the screen goes to portrait.
+            string question = (PortraitValue() == 3
+                    ? "This screen is in portrait now. Turn it over to flipped portrait (270\u00B0) now?"
+                    : "This screen is in flipped portrait now. Turn it over to portrait (90\u00B0) now?") +
+                "\n\nYes: rotate now. You can still keep or revert the change.\n" +
+                "No: only save the setting. It is used the next time you switch to portrait.";
+            IWin32Window owner = Visible ? this : null;
+            if (MessageBox.Show(owner, question, AppInfo.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+
+            if (!Apply(PortraitValue(), false))
+            {
+                syncingFlipped = true;
+                flippedBox.Checked = current == 3;   // also syncs the menu item and saves it
+                syncingFlipped = false;
+            }
+        }
+
         void RefreshDisplays()
         {
             string selected = displayBox.SelectedItem is DisplayInfo ? ((DisplayInfo)displayBox.SelectedItem).DeviceName : null;
@@ -1748,14 +1909,15 @@ namespace PivotKey
         }
 
         // orientation -1 = toggle. fromOutside = hotkey or tray, where the main window may be hidden.
-        void Apply(int orientation, bool fromOutside)
+        // Returns false when nothing was kept (reverted, error, busy or no display).
+        bool Apply(int orientation, bool fromOutside)
         {
-            if (busy) return;
+            if (busy) return false;
             DisplayInfo d = displayBox.SelectedItem as DisplayInfo;
             if (d == null)
             {
                 if (fromOutside) tray.ShowBalloonTip(5000, AppInfo.Name, "No displays found.", ToolTipIcon.Error);
-                return;
+                return false;
             }
             if (orientation < 0) orientation = d.IsPortrait ? 0 : PortraitValue();
 
@@ -1763,11 +1925,12 @@ namespace PivotKey
             busy = true;
             try
             {
-                Displays.ChangeWithConfirm(owner, d.DeviceName, orientation, timeout);
+                return Displays.ChangeWithConfirm(owner, d.DeviceName, orientation, timeout);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(owner, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
             finally
             {
@@ -2031,6 +2194,12 @@ namespace PivotKey
                     int t;
                     if (int.TryParse(args[++i], out t)) timeout = Math.Max(3, Math.Min(120, t));
                 }
+            }
+
+            // The packaged startup task can't pass --tray, so detect a start at sign-in from the activation kind.
+            if (!toggle && !tray && Package.IsPackaged)
+            {
+                try { tray = StartupTaskHelper.LaunchedAtStartup(); } catch { }
             }
 
             if (!toggle)
