@@ -4,6 +4,12 @@
 bin/
 obj/
 
+# MSIX packaging output (Package.bat) and test certificates
+Packaging/out/
+*.msix
+*.pfx
+*.cer
+
 # Local Claude Code state
 .claude/
 
