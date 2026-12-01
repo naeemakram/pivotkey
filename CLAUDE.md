@@ -27,37 +27,55 @@ with a countdown that reverts the change unless it is confirmed.
   `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`. No Visual Studio or .NET SDK needed.
   It ends with `pause`; for automated builds, run the same csc command directly. The exe is git-ignored.
   If the app is running (tray), the exe is locked. Exit it first or build to another `/out:` path.
+  `Build.bat nopause` skips the final pause.
+- `Package.bat`, `Packaging\` and `Assets\make_store_icons.py` - the Microsoft Store (MSIX) build; see below.
+- `docs\pivotkey-flow.spec.json` -> `docs\pivotkey-flow.html` - interactive flow charts of how PivotKey works, made
+  with the flow-chart skill (https://github.com/naeemakram/flow-chart-skill). The spec is the source: edit it and
+  re-render with `python ~/.claude/skills/flow-chart/scripts/render.py docs/pivotkey-flow.spec.json --check-sources .`
+  (every `source` quotes code text, so the check fails when the code drifts). Never hand-edit the HTML, never reuse IDs.
 
 ## PivotKey.exe
 - UI: display dropdown (defaults to the HDMI screen), "Portrait is flipped (270)" checkbox
-  (saved in `HKCU\Software\PivotKey\PortraitFlipped`), Toggle / Landscape / Portrait buttons.
+  (saved in `HKCU\Software\PivotKey\PortraitFlipped`), Toggle / Landscape / Portrait buttons. The button icons are
+  drawn in code by `ButtonIcons` (sized from the font height, no image files).
   Changing the checkbox (or its Settings menu twin) while the selected screen is in portrait rotates it to the other
   portrait (`MainForm.ApplyFlippedNow`), but only after a Yes/No question (default No = only save the setting).
-  Yes goes through the confirm dialog; on revert the checkbox goes back. Their icons are
-  drawn in code by `ButtonIcons` (sized from the font height, no image files).
+  Yes goes through the confirm dialog; on revert the checkbox goes back.
 - Menu: **Settings** (portrait flipped, synced with the checkbox; confirmation timeout 10/15/30/60 s, saved in
-  `HKCU\Software\PivotKey\TimeoutSeconds`, default 15, `--timeout` overrides it) and **Help > About** (F1).
+  `HKCU\Software\PivotKey\TimeoutSeconds`, default 15, `--timeout` overrides it) and **Help** (How to use... F1, About).
 - Settings also has **Keyboard shortcuts...**, **Start with Windows** (`HKCU\...\CurrentVersion\Run\PivotKey`
   = `"<exe>" --tray`) and **Keep running in the tray when closed** (`KeepInTray`, default on), plus Exit.
-- Tray icon (always shown while running): Toggle / Landscape / Portrait / Open / Exit; double-click opens the window.
+- Tray icon (always shown while running): Toggle / Landscape / Portrait / Restore window layout / How to use / Open / Exit;
+  double-click opens the window.
 - Taskbar jump list (`JumpListTasks`, COM `ICustomDestinationList`, rebuilt at each start): **Minimize to tray** (`--hide`)
   and **Exit** (`--exit`). The new process signals the running copy through the `Local\PivotKey.Hide` / `.Exit` events.
   `--hide` with nothing running starts in the tray; `--exit` with nothing running does nothing. Exit is ignored while a
   confirm countdown is open.
-- Global hotkeys via `RegisterHotKey` on the main window handle (ids 1-4), stored as `Keys` ints in
-  `HotkeyToggle`, `HotkeyLandscape`, `HotkeyPortrait`, `HotkeyPortraitFlipped` (0 = none). Defaults:
-  Ctrl+Alt+Down toggle, Up landscape, Right portrait 90, Left portrait 270. They must include Ctrl or Alt.
+- Global hotkeys via `RegisterHotKey` on the main window handle (ids 1-5), stored as `Keys` ints in
+  `HotkeyToggle`, `HotkeyLandscape`, `HotkeyPortrait`, `HotkeyPortraitFlipped`, `HotkeyRestore` (0 = none). Defaults:
+  Ctrl+Alt+Down toggle, Up landscape, Right portrait 90, Left portrait 270, Home restore window layout. They must include
+  Ctrl or Alt; the shortcut dialog rejects duplicates.
   Hotkeys are unregistered while the shortcut dialog is open. Hotkeys that another app already holds are reported in a tray balloon
   and in the status line. Hotkey and tray actions also use the confirm/auto-revert dialog.
 - Single instance (`Local\PivotKey.SingleInstance` mutex). A second launch signals the
   `Local\PivotKey.Show` event, so the running copy shows its window. `--toggle` runs as a separate process and isn't affected.
   `--tray` starts hidden (`SetVisibleCore` creates the handle so hotkeys still register).
-- **Window layout memory** (`WindowLayout`, setting `RestoreWindows`, default on): `Displays.ChangeWithConfirm`
-  (the single path for the window, tray, hotkeys and `--toggle`) captures the top-level windows on the display before rotating.
-  It saves them under `<device>#L` or `#P` in `%LOCALAPPDATA%\PivotKey\layouts.txt` (tab-separated: key, hwnd, pid, maximized,
-  l, t, r, b). On revert it restores that capture. On keep it restores the saved layout for the new orientation.
-  Restores run on timers at 600 and 1500 ms, because Windows rearranges windows asynchronously after a mode change. `--toggle`
-  calls `WindowLayout.WaitForPending()` before exiting.
+- **Window layout memory** (`WindowLayout`), keyed per **monitor setup**: `Displays.SetupKey()` = sorted
+  `<monitor instance id>@x,y,WxH,orientation` of every attached display, joined by `|` (no WMI, cheap). Layouts are whole-desktop
+  captures in `%LOCALAPPDATA%\PivotKey\layouts.txt` (tab-separated: setupKey, device, hwnd, pid, maximized, l, t, r, b;
+  pre-1.7 8-field lines are dropped). Programs in `IgnoreApps` (`a.exe;b.exe`, Settings > Window layouts...) are never
+  captured or moved.
+  - Rotation (setting `RestoreWindows`, default on): `Displays.ChangeWithConfirm` (the single path for the window, tray,
+    hotkeys and `--toggle`) saves the current capture under the current setup key, rotates, and on revert restores that
+    capture; on keep it restores the saved layout for the new setup key. It calls `LayoutKeeper.Suspend/Resume` around this.
+    Restores run on timers at 600 and 1500 ms, because Windows rearranges windows asynchronously after a mode change.
+    `--toggle` calls `WindowLayout.WaitForPending()` before exiting.
+  - Automatic (`LayoutKeeper`, setting `AutoRestore`, default on, tray app only): polls every 5 s and saves a layout once it
+    has been unchanged for 3 polls with no display/power event in the last 10 s (never saves a scrambled layout; writes
+    only on change). `MainForm.WndProc` forwards `WM_DISPLAYCHANGE` and `WM_POWERBROADCAST` (suspend/resume); 2 s after the
+    last event it restores the saved layout for the current setup, again 1.5 s later, and shows a tray balloon if windows moved.
+  - **Restore window layout**: hotkey action 5 (`HotkeyRestore`, default Ctrl+Alt+Home; `Hotkeys.RestoreAction`), tray
+    item, and the Window layouts dialog. Only windows that are still open are matched (HWND + pid); reopened apps aren't.
   Gotchas: enumerate/move inside `SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)` so rects aren't
   DPI-virtualized. Skip minimized, owned, tool, cloaked and untitled windows and our own windows. Check the pid so a
   reused HWND isn't moved. Elevated windows can't be moved (UIPI), which is ignored. Maximized windows are only moved back if they

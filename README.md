@@ -21,9 +21,11 @@ Click **More info > Run anyway**. You can also build it yourself from source in 
 
 - **One-click rotation**: Toggle, Landscape or Portrait for the selected display. It picks your HDMI or external screen by default.
 - **System-wide keyboard shortcuts** that work in any app, on any graphics card (unlike the old driver-based Ctrl+Alt+Arrow keys).
-- **Remembers your window layout** for each orientation. Windows shuffles your windows when a screen rotates and never
-  puts them back. PivotKey restores the layout you last had in landscape or portrait, and reverting a change puts
-  every window back exactly where it was. You can turn it off in Settings.
+- **Remembers your window layout for each monitor setup.** Windows shuffles your windows when a screen rotates,
+  after sleep, and when you dock, undock or plug a screen in or out, and never puts them back. PivotKey saves where
+  your windows are for each setup (which screens, and how they are turned) and restores them automatically a moment
+  after the change. Reverting a rotation puts every window back exactly where it was. There's a **Restore window
+  layout** shortcut and tray item, and you can exclude programs or turn it off in Settings.
 - **Tray icon**: rotate from the tray menu, and keep the app running in the background so the shortcuts keep working.
   Right-click the taskbar button for **Minimize to tray** or **Exit**.
 - **Safe by design**: every change has to be confirmed, otherwise it reverts automatically (10-60 s, configurable).
@@ -41,6 +43,7 @@ Click **More info > Run anyway**. You can also build it yourself from source in 
 | Ctrl+Alt+Right | Portrait (90°) |
 | Ctrl+Alt+Left | Portrait flipped (270°) |
 | Ctrl+Alt+Down | Toggle |
+| Ctrl+Alt+Home | Restore window layout |
 
 Change them in **Settings > Keyboard shortcuts...**. PivotKey tells you if another program already uses a shortcut.
 
@@ -55,6 +58,17 @@ PivotKey.exe --toggle                toggle the external screen, confirm, exit
 PivotKey.exe --toggle --flipped      same, but portrait = 270 degrees
 PivotKey.exe --toggle --display \\.\DISPLAY2 --timeout 10
 ```
+
+## How it works
+
+[docs/pivotkey-flow.html](docs/pivotkey-flow.html) has interactive flow charts of how PivotKey works: who talks to
+whom, a rotation with its safety countdown, the loop that saves and restores window layouts, an unplug/replug example,
+and what differs between the GitHub exe and the Store build. Download the file and open it in a browser
+(GitHub shows HTML as source). Hover any box or line for an explanation.
+
+The charts were made with my [flow-chart skill](https://github.com/naeemakram/flow-chart-skill) for Claude, from
+[docs/pivotkey-flow.spec.json](docs/pivotkey-flow.spec.json). Every claim in them points at the code it comes from,
+and the check fails when the code changes.
 
 ## Requirements
 
@@ -71,6 +85,9 @@ Build.bat
 
 It compiles `PivotKey.cs` with the C# compiler that ships with Windows
 (`%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`) and embeds `PivotKey.ico`.
+
+`Package.bat` builds the Microsoft Store (MSIX) package from the same exe (see `Packaging\Package.ps1` for the
+options and the Windows SDK tools it needs).
 
 A simpler PowerShell script, `Toggle-Display2Orientation.ps1`, is also included for scripting. It targets
 `\\.\DISPLAY2` by default: run it with `-List` to see your screens, and pick one with `-DeviceName`. Other options are

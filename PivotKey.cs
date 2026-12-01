@@ -10,6 +10,9 @@
 //   PivotKey.exe --toggle             toggle the HDMI/external screen, confirm, exit
 //   PivotKey.exe --toggle --flipped   same, but portrait = 270 degrees
 //   PivotKey.exe --toggle --display \\.\DISPLAY2 --timeout 10
+//
+// How it works: docs/pivotkey-flow.html (flow charts made with the flow-chart skill,
+// https://github.com/naeemakram/flow-chart-skill, from docs/pivotkey-flow.spec.json).
 
 using System;
 using System.Collections.Generic;
@@ -36,7 +39,7 @@ namespace PivotKey
     static class AppInfo
     {
         // Bump this for every release. It feeds the assembly version and the About box.
-        public const string Version = "1.6.1";
+        public const string Version = "1.7.0";
         public const string Name = "PivotKey";
         public const string Author = "Naeem Akram Malik";
         public const string Copyright = "Copyright (c) 2026 Naeem Akram Malik";
@@ -112,6 +115,8 @@ namespace PivotKey
         public static extern bool SetProcessDPIAware();
 
         public const int WM_HOTKEY = 0x0312;
+        public const int WM_DISPLAYCHANGE = 0x007E, WM_POWERBROADCAST = 0x0218;
+        public const int PBT_APMSUSPEND = 0x4, PBT_APMRESUMESUSPEND = 0x7, PBT_APMRESUMEAUTOMATIC = 0x12;
         public const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_NOREPEAT = 0x4000;
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -251,6 +256,29 @@ namespace PivotKey
             {
                 using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Key))
                     k.SetValue(name, value, RegistryValueKind.DWord);
+            }
+            catch { }
+        }
+
+        public static string GetString(string name, string defaultValue)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Key))
+                {
+                    object v = k == null ? null : k.GetValue(name);
+                    return v == null ? defaultValue : v.ToString();
+                }
+            }
+            catch { return defaultValue; }
+        }
+
+        public static void SetString(string name, string value)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Key))
+                    k.SetValue(name, value ?? "", RegistryValueKind.String);
             }
             catch { }
         }
@@ -401,18 +429,21 @@ namespace PivotKey
 
     static class Hotkeys
     {
-        // Index = action: 0 toggle, 1 landscape, 2 portrait (90), 3 portrait flipped (270).
+        // Index = action: 0 toggle, 1 landscape, 2 portrait (90), 3 portrait flipped (270), 4 restore window layout.
         public static readonly string[] Names =
-            { "Toggle", "Landscape", "Portrait (90\u00B0)", "Portrait flipped (270\u00B0)" };
-        public static readonly int[] Orientations = { -1, 0, 1, 3 };
+            { "Toggle", "Landscape", "Portrait (90\u00B0)", "Portrait flipped (270\u00B0)", "Restore window layout" };
+        public const int RestoreAction = 4;
+        // Orientation per action (-1 = toggle); not used for RestoreAction.
+        public static readonly int[] Orientations = { -1, 0, 1, 3, -1 };
         static readonly string[] RegNames =
-            { "HotkeyToggle", "HotkeyLandscape", "HotkeyPortrait", "HotkeyPortraitFlipped" };
+            { "HotkeyToggle", "HotkeyLandscape", "HotkeyPortrait", "HotkeyPortraitFlipped", "HotkeyRestore" };
         public static readonly Keys[] Defaults =
         {
             Keys.Control | Keys.Alt | Keys.Down,
             Keys.Control | Keys.Alt | Keys.Up,
             Keys.Control | Keys.Alt | Keys.Right,
-            Keys.Control | Keys.Alt | Keys.Left
+            Keys.Control | Keys.Alt | Keys.Left,
+            Keys.Control | Keys.Alt | Keys.Home
         };
 
         public static Keys[] Load()
@@ -609,6 +640,121 @@ namespace PivotKey
         }
     }
 
+    // Settings > Window layouts...: the programs whose windows PivotKey never moves, and "Restore now".
+    class LayoutsForm : Form
+    {
+        readonly ListBox list = new ListBox();
+        readonly ComboBox appBox = new ComboBox();
+
+        public bool RestoreRequested;
+
+        public List<string> Ignored
+        {
+            get
+            {
+                List<string> l = new List<string>();
+                foreach (object o in list.Items) l.Add((string)o);
+                return l;
+            }
+        }
+
+        public LayoutsForm()
+        {
+            Text = "Window layouts";
+            if (AppInfo.Icon != null) Icon = AppInfo.Icon;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            AutoScaleMode = AutoScaleMode.Font;
+            Font = SystemFonts.MessageBoxFont;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+            TableLayoutPanel layout = new TableLayoutPanel();
+            layout.AutoSize = true;
+            layout.Padding = new Padding(16);
+            layout.ColumnCount = 2;
+
+            Label hint = new Label();
+            hint.Text = AppInfo.Name + " saves where your windows are for each monitor setup (which screens are " +
+                        "connected, and how they are turned). After sleep, docking, or a screen being plugged in or " +
+                        "out, it puts them back. Windows that stay put for about 15 seconds are saved.\n\n" +
+                        "Never move windows of these programs:";
+            hint.AutoSize = true;
+            hint.MaximumSize = new Size(440, 0);
+            hint.Margin = new Padding(0, 0, 0, 8);
+            layout.Controls.Add(hint);
+            layout.SetColumnSpan(hint, 2);
+
+            list.Width = 300;
+            list.Height = 120;
+            list.Sorted = true;
+            foreach (string s in WindowLayout.IgnoredApps) list.Items.Add(s);
+            Button remove = new Button();
+            remove.Text = "Re&move";
+            remove.AutoSize = true;
+            remove.Click += delegate { if (list.SelectedItem != null) list.Items.Remove(list.SelectedItem); };
+            remove.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            layout.Controls.Add(list);
+            layout.Controls.Add(remove);
+
+            appBox.DropDownStyle = ComboBoxStyle.DropDown;
+            appBox.Width = 300;
+            try { foreach (string s in WindowLayout.OpenApps()) appBox.Items.Add(s); } catch { }
+            Button add = new Button();
+            add.Text = "&Add";
+            add.AutoSize = true;
+            add.Click += delegate
+            {
+                string n = WindowLayout.NormalizeApp(appBox.Text);
+                if (n.Length > 0 && n.IndexOf(';') < 0 && !list.Items.Contains(n)) list.Items.Add(n);
+                appBox.Text = "";
+            };
+            Label addHint = new Label();
+            addHint.Text = "Pick a program with an open window, or type its name (for example notepad.exe):";
+            addHint.AutoSize = true;
+            addHint.Margin = new Padding(0, 8, 0, 4);
+            layout.Controls.Add(addHint);
+            layout.SetColumnSpan(addHint, 2);
+            layout.Controls.Add(appBox);
+            layout.Controls.Add(add);
+
+            Button restore = new Button();
+            restore.Text = "&Restore now";
+            restore.AutoSize = true;
+            restore.Click += delegate { RestoreRequested = true; DialogResult = DialogResult.OK; };
+
+            Button ok = new Button();
+            ok.Text = "OK";
+            ok.AutoSize = true;
+            ok.MinimumSize = new Size(80, 0);
+            ok.DialogResult = DialogResult.OK;
+
+            Button cancel = new Button();
+            cancel.Text = "Cancel";
+            cancel.AutoSize = true;
+            cancel.MinimumSize = new Size(80, 0);
+            cancel.DialogResult = DialogResult.Cancel;
+
+            FlowLayoutPanel buttons = new FlowLayoutPanel();
+            buttons.AutoSize = true;
+            buttons.FlowDirection = FlowDirection.RightToLeft;
+            buttons.Dock = DockStyle.Fill;
+            buttons.Margin = new Padding(0, 16, 0, 0);
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(ok);
+            buttons.Controls.Add(restore);
+            layout.Controls.Add(buttons);
+            layout.SetColumnSpan(buttons, 2);
+
+            Controls.Add(layout);
+            AcceptButton = ok;
+            CancelButton = cancel;
+        }
+    }
+
     class DisplayInfo
     {
         public string DeviceName;
@@ -637,22 +783,53 @@ namespace PivotKey
         public Native.RECT Rect;
     }
 
-    // Remembers where windows were on a display, per orientation (landscape / portrait), and puts them back.
-    // Windows moves and resizes windows when a screen is rotated but never restores them.
+    // Remembers where windows were for each monitor setup (Displays.SetupKey: which monitors, where, size and rotation)
+    // and puts them back. Windows moves and resizes windows when a screen is rotated, after sleep, and when monitors
+    // are plugged in or out, but never restores them. Used by the rotation path (Displays.ChangeWithConfirm) and by
+    // LayoutKeeper (automatic restore after monitor changes).
     // Layouts are kept in %LOCALAPPDATA%\PivotKey\layouts.txt, so the tray app and --toggle share them.
     static class WindowLayout
     {
         static readonly List<Timer> pending = new List<Timer>();
 
+        // "Restore window positions after rotating".
         public static bool Enabled
         {
             get { return Prefs.GetInt("RestoreWindows", 1) == 1; }
             set { Prefs.SetInt("RestoreWindows", value ? 1 : 0); }
         }
 
-        public static string Key(string device, int orientation)
+        // Programs whose windows are never captured or moved, e.g. "notepad.exe". Stored as "a.exe;b.exe".
+        public static List<string> IgnoredApps
         {
-            return device.ToUpperInvariant() + "#" + (orientation % 2 == 1 ? "P" : "L");
+            get
+            {
+                List<string> list = new List<string>();
+                foreach (string s in Prefs.GetString("IgnoreApps", "").Split(';'))
+                {
+                    string n = NormalizeApp(s);
+                    if (n.Length > 0 && !list.Contains(n)) list.Add(n);
+                }
+                return list;
+            }
+            set { Prefs.SetString("IgnoreApps", string.Join(";", value.ToArray())); }
+        }
+
+        public static string NormalizeApp(string name)
+        {
+            string n = (name ?? "").Trim().ToLowerInvariant();
+            if (n.Length > 0 && !n.EndsWith(".exe")) n += ".exe";
+            return n;
+        }
+
+        // Process name of a window's owner as "name.exe" (lower case), or "" if it can't be read.
+        public static string AppName(uint pid)
+        {
+            try
+            {
+                using (Process p = Process.GetProcessById((int)pid)) return p.ProcessName.ToLowerInvariant() + ".exe";
+            }
+            catch { return ""; }
         }
 
         static string FilePath
@@ -704,10 +881,18 @@ namespace PivotKey
             return pid != selfPid;
         }
 
+        // Windows on one display, or on all displays when device is null. Skips ignored programs.
         public static List<WinRec> Capture(string device)
+        {
+            return Capture(device, true);
+        }
+
+        public static List<WinRec> Capture(string device, bool skipIgnored)
         {
             List<WinRec> list = new List<WinRec>();
             uint self = (uint)Process.GetCurrentProcess().Id;
+            List<string> ignored = skipIgnored ? IgnoredApps : new List<string>();
+            Dictionary<uint, bool> skipPid = new Dictionary<uint, bool>();
             IntPtr old = EnterPerMonitorDpi();
             try
             {
@@ -715,7 +900,20 @@ namespace PivotKey
                 {
                     if (!IsCandidate(h, self)) return true;
                     string dev = MonitorDevice(h);
-                    if (dev == null || !string.Equals(dev, device, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (dev == null) return true;
+                    if (device != null && !string.Equals(dev, device, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (ignored.Count > 0)
+                    {
+                        uint wpid;
+                        Native.GetWindowThreadProcessId(h, out wpid);
+                        bool skip;
+                        if (!skipPid.TryGetValue(wpid, out skip))
+                        {
+                            skip = ignored.Contains(AppName(wpid));
+                            skipPid[wpid] = skip;
+                        }
+                        if (skip) return true;
+                    }
                     WinRec r = new WinRec();
                     r.Hwnd = h;
                     r.Device = dev;
@@ -730,10 +928,18 @@ namespace PivotKey
             return list;
         }
 
-        // Returns how many windows were moved. Skips windows that closed, or that the user minimized or maximized since.
+        // Returns how many windows were moved. Skips windows that closed, or that the user minimized or maximized since,
+        // and windows of ignored programs.
         public static int Restore(List<WinRec> list)
         {
+            return Restore(list, null);
+        }
+
+        // movedSet (optional) collects the handles of the windows that were moved.
+        public static int Restore(List<WinRec> list, HashSet<IntPtr> movedSet)
+        {
             int moved = 0;
+            List<string> ignored = IgnoredApps;
             IntPtr old = EnterPerMonitorDpi();
             try
             {
@@ -743,6 +949,8 @@ namespace PivotKey
                     if (!Native.IsWindow(r.Hwnd)) continue;
                     Native.GetWindowThreadProcessId(r.Hwnd, out pid);
                     if (pid != r.Pid || Native.IsIconic(r.Hwnd)) continue;
+                    if (ignored.Count > 0 && ignored.Contains(AppName(pid))) continue;
+                    int before = moved;
 
                     if (r.Maximized)
                     {
@@ -767,10 +975,35 @@ namespace PivotKey
                                 Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER))
                             moved++;
                     }
+                    if (movedSet != null && moved > before) movedSet.Add(r.Hwnd);
                 }
             }
             finally { LeaveDpi(old); }
             return moved;
+        }
+
+        // Programs that have windows open right now (for the ignore list), sorted, ignored ones included.
+        public static List<string> OpenApps()
+        {
+            List<string> apps = new List<string>();
+            foreach (WinRec r in Capture(null, false))
+            {
+                string n = AppName(r.Pid);
+                if (n.Length > 0 && !apps.Contains(n)) apps.Add(n);
+            }
+            apps.Sort(StringComparer.OrdinalIgnoreCase);
+            return apps;
+        }
+
+        // Order-independent fingerprint of a layout, to tell whether it changed since the last save.
+        public static string Signature(List<WinRec> list)
+        {
+            List<string> parts = new List<string>();
+            foreach (WinRec r in list)
+                parts.Add(string.Join(",", new string[] { r.Hwnd.ToInt64().ToString(), r.Maximized ? "1" : "0",
+                    r.Rect.Left.ToString(), r.Rect.Top.ToString(), r.Rect.Right.ToString(), r.Rect.Bottom.ToString() }));
+            parts.Sort(StringComparer.Ordinal);
+            return string.Join(";", parts.ToArray());
         }
 
         // Windows rearranges windows a moment after a mode change, so restore after it has settled (twice, to be sure).
@@ -809,7 +1042,7 @@ namespace PivotKey
             List<WinRec> list = new List<WinRec>();
             try
             {
-                if (!File.Exists(FilePath)) return list;
+                if (string.IsNullOrEmpty(key) || !File.Exists(FilePath)) return list;
                 foreach (string line in File.ReadAllLines(FilePath))
                 {
                     WinRec r = Parse(line);
@@ -820,9 +1053,11 @@ namespace PivotKey
             return list;
         }
 
-        // Replaces the layout for key, and drops entries of windows that no longer exist.
+        // Replaces the layout for key, and drops entries of windows that no longer exist
+        // (and lines in the pre-1.7 format, which was keyed per display and orientation).
         public static void Store(string key, List<WinRec> list)
         {
+            if (string.IsNullOrEmpty(key)) return;
             try
             {
                 List<string> lines = new List<string>();
@@ -835,7 +1070,7 @@ namespace PivotKey
                     }
                 foreach (WinRec r in list)
                     lines.Add(string.Join("\t", new string[] {
-                        key, r.Hwnd.ToInt64().ToString(), r.Pid.ToString(), r.Maximized ? "1" : "0",
+                        key, r.Device ?? "", r.Hwnd.ToInt64().ToString(), r.Pid.ToString(), r.Maximized ? "1" : "0",
                         r.Rect.Left.ToString(), r.Rect.Top.ToString(), r.Rect.Right.ToString(), r.Rect.Bottom.ToString() }));
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
                 File.WriteAllLines(FilePath, lines.ToArray());
@@ -843,25 +1078,177 @@ namespace PivotKey
             catch { }
         }
 
-        // Line: key \t hwnd \t pid \t maximized \t left \t top \t right \t bottom   (key = device#L or device#P)
+        // Line: setupKey \t device \t hwnd \t pid \t maximized \t left \t top \t right \t bottom
         static WinRec Parse(string line)
         {
             string[] p = line.Split('\t');
-            if (p.Length != 8) return null;
+            if (p.Length != 9) return null;
             try
             {
                 WinRec r = new WinRec();
-                r.Device = p[0].Substring(0, Math.Max(0, p[0].LastIndexOf('#')));
-                r.Hwnd = new IntPtr(long.Parse(p[1]));
-                r.Pid = uint.Parse(p[2]);
-                r.Maximized = p[3] == "1";
-                r.Rect.Left = int.Parse(p[4]);
-                r.Rect.Top = int.Parse(p[5]);
-                r.Rect.Right = int.Parse(p[6]);
-                r.Rect.Bottom = int.Parse(p[7]);
+                r.Device = p[1];
+                r.Hwnd = new IntPtr(long.Parse(p[2]));
+                r.Pid = uint.Parse(p[3]);
+                r.Maximized = p[4] == "1";
+                r.Rect.Left = int.Parse(p[5]);
+                r.Rect.Top = int.Parse(p[6]);
+                r.Rect.Right = int.Parse(p[7]);
+                r.Rect.Bottom = int.Parse(p[8]);
                 return r;
             }
             catch { return null; }
+        }
+    }
+
+    // Keeps a recent window layout for the current monitor setup and puts it back after sleep, docking/undocking or
+    // monitors being plugged in or out ("Restore windows after sleep or monitor changes"). Runs only in the tray app;
+    // MainForm forwards WM_DISPLAYCHANGE and WM_POWERBROADCAST.
+    //
+    // Saving: every PollMs the layout is captured. It is saved for the current setup only once it has stayed the same
+    // for StableTicks polls and no display or power event happened in the last QuietMs, so a layout that Windows has
+    // just scrambled is never saved over a good one. The file is written only when the layout changed.
+    // Restoring: each display/power event restarts a SettleMs timer; when events stop, the saved layout for the setup
+    // that is connected now is restored (and again a moment later, because Windows sometimes moves windows late).
+    static class LayoutKeeper
+    {
+        const int PollMs = 5000, StableTicks = 3, QuietMs = 10000, SettleMs = 2000, SecondPassMs = 1500;
+
+        static Timer poll, settle;
+        static Action<int> report;
+        static DateTime lastEvent = DateTime.MinValue;
+        static string candidateKey, candidateSig, lastWritten;
+        static int stableCount;
+        static int suspended;
+        static bool sleeping;
+
+        public static bool Enabled
+        {
+            get { return Prefs.GetInt("AutoRestore", 1) == 1; }
+            set { Prefs.SetInt("AutoRestore", value ? 1 : 0); }
+        }
+
+        // onRestored(n): called after an automatic restore that moved n > 0 windows.
+        public static void Start(Action<int> onRestored)
+        {
+            if (poll != null) return;
+            report = onRestored;
+            poll = new Timer();
+            poll.Interval = PollMs;
+            poll.Tick += delegate { Tick(); };
+            poll.Start();
+            settle = new Timer();
+            settle.Interval = SettleMs;
+            settle.Tick += delegate { settle.Stop(); AutoRestore(); };
+        }
+
+        // While PivotKey itself changes a display (rotate + confirm), it handles the windows; the keeper stands aside.
+        public static void Suspend()
+        {
+            suspended++;
+            if (settle != null) settle.Stop();
+        }
+
+        public static void Resume()
+        {
+            if (suspended > 0) suspended--;
+            MarkEvent();
+            if (settle != null) settle.Stop();   // the rotation path has already restored the windows
+        }
+
+        static void MarkEvent()
+        {
+            lastEvent = DateTime.Now;
+            candidateKey = null;
+            candidateSig = null;
+            stableCount = 0;
+        }
+
+        public static void OnDisplayChange()
+        {
+            MarkEvent();
+            if (suspended > 0 || settle == null) return;
+            settle.Stop();
+            settle.Start();
+        }
+
+        public static void OnSuspend()
+        {
+            sleeping = true;
+            MarkEvent();
+            if (settle != null) settle.Stop();
+        }
+
+        public static void OnResume()
+        {
+            sleeping = false;
+            OnDisplayChange();
+        }
+
+        static void Tick()
+        {
+            if (!Enabled || suspended > 0 || sleeping) return;
+            if ((DateTime.Now - lastEvent).TotalMilliseconds < QuietMs) return;
+            try
+            {
+                string key = Displays.SetupKey();
+                if (key.Length == 0) return;
+                List<WinRec> list = WindowLayout.Capture(null);
+                string sig = WindowLayout.Signature(list);
+                if (key == candidateKey && sig == candidateSig) stableCount++;
+                else { candidateKey = key; candidateSig = sig; stableCount = 1; }
+
+                string full = key + "\n" + sig;
+                if (stableCount >= StableTicks && full != lastWritten && list.Count > 0)
+                {
+                    WindowLayout.Store(key, list);
+                    lastWritten = full;
+                }
+            }
+            catch { }
+        }
+
+        static void AutoRestore()
+        {
+            if (!Enabled || suspended > 0) return;
+            // Nothing happens if no layout is saved for this setup yet.
+            RestoreSaved(true, delegate(int moved) { if (moved > 0 && report != null) report(moved); });
+        }
+
+        // "Restore window layout" (hotkey / tray / dialog). done(n): n windows moved, or -1 if no layout is saved yet.
+        public static void RestoreNow(Action<int> done)
+        {
+            int n = RestoreSaved(false, done);
+            if (n < 0 && done != null) done(-1);
+        }
+
+        // Restores the saved layout for the current setup. Returns -1 if there is none, else 0 (result comes via done).
+        static int RestoreSaved(bool twice, Action<int> done)
+        {
+            List<WinRec> saved;
+            try { saved = WindowLayout.Load(Displays.SetupKey()); }
+            catch { saved = new List<WinRec>(); }
+            if (saved.Count == 0) return -1;
+
+            HashSet<IntPtr> moved = new HashSet<IntPtr>();
+            try { WindowLayout.Restore(saved, moved); } catch { }
+            MarkEvent();   // let the restored layout settle before it is saved again
+            if (!twice)
+            {
+                if (done != null) done(moved.Count);
+                return 0;
+            }
+            Timer again = new Timer();
+            again.Interval = SecondPassMs;
+            again.Tick += delegate
+            {
+                again.Stop();
+                again.Dispose();
+                try { WindowLayout.Restore(saved, moved); } catch { }
+                MarkEvent();
+                if (done != null) done(moved.Count);
+            };
+            again.Start();
+            return 0;
         }
     }
 
@@ -907,6 +1294,35 @@ namespace PivotKey
                 list.Add(info);
             }
             return list;
+        }
+
+        // Identifies the current monitor setup: which monitors are attached, where, at what size and rotation.
+        // Fast (no WMI), so it can run every few seconds. Empty when no display is attached.
+        // Example: "DISPLAY\BOE0812\4&1A2B&0&UID1@0,0,1920x1080,0|DISPLAY\GSM5B7F\4&1A2B&0&UID2@1920,0,1200x1920,1"
+        public static string SetupKey()
+        {
+            List<string> parts = new List<string>();
+            for (uint i = 0; ; i++)
+            {
+                Native.DISPLAY_DEVICE d = Native.NewDisplayDevice();
+                if (!Native.EnumDisplayDevices(null, i, ref d, 0)) break;
+                if ((d.StateFlags & Native.ATTACHED_TO_DESKTOP) == 0) continue;
+
+                Native.DEVMODE dm = Native.NewDevMode();
+                Native.EnumDisplaySettings(d.DeviceName, Native.ENUM_CURRENT_SETTINGS, ref dm);
+
+                string id = d.DeviceName.ToUpperInvariant();   // fallback if the monitor has no interface name
+                Native.DISPLAY_DEVICE m = Native.NewDisplayDevice();
+                if (Native.EnumDisplayDevices(d.DeviceName, 0, ref m, Native.EDD_GET_DEVICE_INTERFACE_NAME))
+                {
+                    string[] p = (m.DeviceID ?? "").Replace(@"\\?\", "").Split('#');
+                    if (p.Length >= 3) id = string.Join(@"\", p, 0, 3).ToUpperInvariant();
+                }
+                parts.Add(string.Format("{0}@{1},{2},{3}x{4},{5}", id, dm.dmPositionX, dm.dmPositionY,
+                    dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayOrientation));
+            }
+            parts.Sort(StringComparer.Ordinal);
+            return string.Join("|", parts.ToArray());
         }
 
         static Dictionary<string, string> GetConnections()
@@ -991,36 +1407,45 @@ namespace PivotKey
             int original = CurrentOrientation(deviceName);
             if (original == orientation) return true;
 
-            // Remember the current layout before Windows rearranges it.
-            bool remember = WindowLayout.Enabled;
-            List<WinRec> before = null;
-            if (remember)
+            // The automatic keeper (tray app) stands aside: this path handles the windows itself.
+            LayoutKeeper.Suspend();
+            try
             {
-                try
+                // Remember the whole desktop's layout for the current monitor setup before Windows rearranges it.
+                bool remember = WindowLayout.Enabled;
+                List<WinRec> before = null;
+                if (remember)
                 {
-                    before = WindowLayout.Capture(deviceName);
-                    WindowLayout.Store(WindowLayout.Key(deviceName, original), before);
+                    try
+                    {
+                        before = WindowLayout.Capture(null);
+                        WindowLayout.Store(SetupKey(), before);
+                    }
+                    catch { remember = false; }
                 }
-                catch { remember = false; }
+
+                SetOrientation(deviceName, orientation);
+
+                bool keep;
+                using (ConfirmForm c = new ConfirmForm(timeoutSeconds))
+                    keep = c.ShowDialog(owner) == DialogResult.Yes;
+
+                if (!keep)
+                {
+                    SetOrientation(deviceName, original);
+                    if (remember) WindowLayout.ScheduleRestore(before);
+                }
+                else if (remember)
+                {
+                    // Put back the layout last used with this setup (this orientation), if there is one.
+                    WindowLayout.ScheduleRestore(WindowLayout.Load(SetupKey()));
+                }
+                return keep;
             }
-
-            SetOrientation(deviceName, orientation);
-
-            bool keep;
-            using (ConfirmForm c = new ConfirmForm(timeoutSeconds))
-                keep = c.ShowDialog(owner) == DialogResult.Yes;
-
-            if (!keep)
+            finally
             {
-                SetOrientation(deviceName, original);
-                if (remember) WindowLayout.ScheduleRestore(before);
+                LayoutKeeper.Resume();
             }
-            else if (remember)
-            {
-                // Put back the layout last used in this orientation, if there is one.
-                WindowLayout.ScheduleRestore(WindowLayout.Load(WindowLayout.Key(deviceName, orientation)));
-            }
-            return keep;
         }
     }
 
@@ -1389,17 +1814,25 @@ namespace PivotKey
             EndList();
 
             Heading("4. Your windows stay where you put them");
-            Para("Windows moves your windows around when a screen rotates. " + AppInfo.Name + " remembers where they " +
-                 "were in landscape and in portrait, and puts them back when you switch. If a change is reverted, every " +
-                 "window returns exactly where it was.");
-            Bullet("Windows of programs running as administrator can't be moved.");
-            Bullet("Turn this off in Settings > Restore window positions after rotating.");
+            Para("Windows moves your windows around when a screen rotates, after sleep, and when you dock, undock or " +
+                 "plug a screen in or out. " + AppInfo.Name + " remembers where they were for each monitor setup " +
+                 "(which screens are connected, and how they are turned) and puts them back.");
+            Bullet("Rotating: each orientation keeps its own layout. If a change is reverted, every window returns " +
+                   "exactly where it was.");
+            Bullet("Sleep and monitor changes: a moment after the change, windows go back and a note near the tray " +
+                   "says how many were moved.");
+            Bullet("A layout is saved once your windows have stayed put for about 15 seconds.");
+            Bullet("Restore window layout (shortcut, tray menu, or Settings > Window layouts) puts them back on demand.");
+            Bullet("Only windows that are still open are moved. Programs you close and reopen start where they like.");
+            Bullet("Windows of programs running as administrator can't be moved. To keep " + AppInfo.Name + " away " +
+                   "from a program, add it in Settings > Window layouts.");
             EndList();
 
             Heading("5. The tray icon");
             Bullet("Closing the window keeps " + AppInfo.Name + " running in the tray (next to the clock; it may be " +
                    "hidden under the ^ arrow), so the shortcuts keep working.");
-            Bullet("Right-click the tray icon to rotate, open this guide, open the window, or Exit.");
+            Bullet("Right-click the tray icon to rotate, restore the window layout, open this guide, open the window, " +
+                   "or Exit.");
             Bullet("Double-click the tray icon to open the window.");
             Bullet("Right-click the " + AppInfo.Name + " button on the taskbar and choose Minimize to tray or Exit.");
             Bullet("Want the close button to quit instead? Untick Settings > Keep running in the tray when closed.");
@@ -1410,6 +1843,8 @@ namespace PivotKey
             Bullet("Confirmation timeout - how many seconds the countdown lasts.");
             Bullet("Keyboard shortcuts - change or clear the shortcuts.");
             Bullet("Restore window positions after rotating - see section 4.");
+            Bullet("Restore windows after sleep or monitor changes - see section 4.");
+            Bullet("Window layouts - programs whose windows are never moved, and Restore now.");
             Bullet("Start with Windows - starts hidden in the tray when you sign in.");
             Bullet("Keep running in the tray when closed - see section 5.");
             Bullet("Exit - quits " + AppInfo.Name + " completely.");
@@ -1546,6 +1981,7 @@ namespace PivotKey
             Activated += delegate { if (!busy) RefreshDisplays(); };
 
             SetupTray();
+            LayoutKeeper.Start(ShowAutoRestored);
 
             // Open the guide the first time the window is ever shown, or every start if "Always open on start" is ticked.
             Shown += delegate
@@ -1565,6 +2001,8 @@ namespace PivotKey
             m.Items.Add("&Toggle", null, delegate { RunAction(0); });
             m.Items.Add("&Landscape", null, delegate { RunAction(1); });
             m.Items.Add("&Portrait", null, delegate { Apply(PortraitValue(), true); });
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("&Restore window layout", null, delegate { RunAction(Hotkeys.RestoreAction); });
             m.Items.Add(new ToolStripSeparator());
             m.Items.Add("&How to use...", null, delegate { ShowGuide(); });
             ToolStripItem open = m.Items.Add("&Open " + AppInfo.Name, null, delegate { ShowFromTray(); });
@@ -1685,6 +2123,14 @@ namespace PivotKey
                 if (id >= 1 && id <= hotkeys.Length) RunAction(id - 1);
                 return;
             }
+            // Monitor changes and sleep/wake drive the automatic window layout restore.
+            if (m.Msg == Native.WM_DISPLAYCHANGE) LayoutKeeper.OnDisplayChange();
+            else if (m.Msg == Native.WM_POWERBROADCAST)
+            {
+                int ev = m.WParam.ToInt32();
+                if (ev == Native.PBT_APMSUSPEND) LayoutKeeper.OnSuspend();
+                else if (ev == Native.PBT_APMRESUMEAUTOMATIC || ev == Native.PBT_APMRESUMESUSPEND) LayoutKeeper.OnResume();
+            }
             base.WndProc(ref m);
         }
 
@@ -1692,8 +2138,38 @@ namespace PivotKey
         void RunAction(int action)
         {
             if (busy) return;
+            if (action == Hotkeys.RestoreAction) { RestoreLayoutNow(); return; }
             RefreshDisplays();
             Apply(Hotkeys.Orientations[action], true);
+        }
+
+        // "Restore window layout": put windows back where they were last saved for this monitor setup.
+        void RestoreLayoutNow()
+        {
+            LayoutKeeper.RestoreNow(delegate(int moved)
+            {
+                string text = moved < 0
+                    ? "No window layout is saved for this monitor setup yet. Windows that stay put for about " +
+                      "15 seconds are saved automatically."
+                    : moved == 0 ? "Windows are already where they were saved."
+                    : "Restored " + moved + " window" + (moved == 1 ? "" : "s") + ".";
+                tray.ShowBalloonTip(4000, AppInfo.Name, text, ToolTipIcon.Info);
+            });
+        }
+
+        void ShowAutoRestored(int moved)
+        {
+            tray.ShowBalloonTip(4000, AppInfo.Name, "Restored " + moved + " window" + (moved == 1 ? "" : "s") +
+                " for this monitor setup.", ToolTipIcon.Info);
+        }
+
+        void EditLayouts()
+        {
+            using (LayoutsForm f = new LayoutsForm())
+            {
+                if (f.ShowDialog(this) == DialogResult.OK) WindowLayout.IgnoredApps = f.Ignored;
+                if (f.RestoreRequested) RestoreLayoutNow();
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1791,6 +2267,14 @@ namespace PivotKey
             restoreWindows.Checked = WindowLayout.Enabled;
             restoreWindows.CheckedChanged += delegate { WindowLayout.Enabled = restoreWindows.Checked; };
 
+            ToolStripMenuItem autoRestore = new ToolStripMenuItem("Restore windows after sleep or &monitor changes");
+            autoRestore.CheckOnClick = true;
+            autoRestore.Checked = LayoutKeeper.Enabled;
+            autoRestore.CheckedChanged += delegate { LayoutKeeper.Enabled = autoRestore.Checked; };
+
+            ToolStripMenuItem layouts = new ToolStripMenuItem("Window &layouts...");
+            layouts.Click += delegate { EditLayouts(); };
+
             ToolStripMenuItem exit = new ToolStripMenuItem("E&xit");
             exit.Click += delegate { ExitApp(); };
 
@@ -1798,7 +2282,10 @@ namespace PivotKey
             settings.DropDownItems.Add(flippedMenu);
             settings.DropDownItems.Add(timeoutMenu);
             settings.DropDownItems.Add(shortcuts);
+            settings.DropDownItems.Add(new ToolStripSeparator());
             settings.DropDownItems.Add(restoreWindows);
+            settings.DropDownItems.Add(autoRestore);
+            settings.DropDownItems.Add(layouts);
             settings.DropDownItems.Add(new ToolStripSeparator());
             settings.DropDownItems.Add(startup);
             settings.DropDownItems.Add(keepInTray);
